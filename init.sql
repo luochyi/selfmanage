@@ -3,6 +3,10 @@ CREATE DATABASE IF NOT EXISTS fitness_tracker CHARACTER SET utf8mb4 COLLATE utf8
 
 USE fitness_tracker;
 
+-- 添加唯一索引防止重复插入
+ALTER TABLE body_parts ADD UNIQUE INDEX uk_name (name);
+ALTER TABLE exercises ADD UNIQUE INDEX uk_name_bodypart (name, body_part_id);
+
 -- 插入训练部位数据
 INSERT INTO body_parts (name, color) VALUES
   ('胸', '#FF6B6B'),

@@ -12,7 +12,7 @@ export class WorkoutSession {
   user_id: number;
 
   @Column({ type: 'date' })
-  workout_date: Date;
+  workout_date: string;
 
   @Column()
   body_part_id: number;

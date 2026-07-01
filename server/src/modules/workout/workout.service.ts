@@ -14,12 +14,37 @@ export class WorkoutService {
     private readonly detailRepository: Repository<WorkoutDetail>,
   ) {}
 
+  private toDateOnly(value: string | Date): string {
+    if (value instanceof Date) {
+      return this.formatDate(value);
+    }
+
+    return value.slice(0, 10);
+  }
+
+  private parseDateOnly(value: string): Date {
+    const [year, month, day] = this.toDateOnly(value).split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+
+  private formatDate(date: Date): string {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  private getMonthRange(month: string) {
+    const [year, monthNumber] = month.split('-').map(Number);
+    const daysInMonth = new Date(year, monthNumber, 0).getDate();
+
+    return {
+      startDate: `${month}-01`,
+      endDate: `${month}-${String(daysInMonth).padStart(2, '0')}`,
+      daysInMonth,
+    };
+  }
+
   async getMonthlyWorkouts(userId: number, month: string) {
     // month 格式: 2026-06
-    const startDate = new Date(`${month}-01`);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + 1);
-    endDate.setDate(endDate.getDate() - 1);
+    const { startDate, endDate } = this.getMonthRange(month);
 
     const workouts = await this.sessionRepository.find({
       where: {
@@ -52,7 +77,7 @@ export class WorkoutService {
     // 创建训练会话
     const session = this.sessionRepository.create({
       user_id: userId,
-      workout_date: new Date(workout_date),
+      workout_date: this.toDateOnly(workout_date),
       body_part_id,
       note,
     });
@@ -91,7 +116,7 @@ export class WorkoutService {
 
     // 更新会话信息
     if (updateData.workout_date) {
-      updateData.workout_date = new Date(updateData.workout_date) as any;
+      updateData.workout_date = this.toDateOnly(updateData.workout_date);
     }
     
     await this.sessionRepository.update(workoutId, updateData);
@@ -137,21 +162,19 @@ export class WorkoutService {
 
   async getWeeklyStats(userId: number, date: string) {
     // date 格式: 2026-06-08，计算该周的周一到周日
-    const dateObj = new Date(date);
+    const dateObj = this.parseDateOnly(date);
     const day = dateObj.getDay();
     const diff = day === 0 ? 6 : day - 1; // 周一为起始
     const monday = new Date(dateObj);
     monday.setDate(dateObj.getDate() - diff);
-    monday.setHours(0, 0, 0, 0);
     
     const sunday = new Date(monday);
     sunday.setDate(monday.getDate() + 6);
-    sunday.setHours(23, 59, 59, 999);
 
     const workouts = await this.sessionRepository.find({
       where: {
         user_id: userId,
-        workout_date: Between(monday, sunday),
+        workout_date: Between(this.formatDate(monday), this.formatDate(sunday)),
       },
       relations: ['bodyPart', 'details', 'details.exercise'],
       order: { workout_date: 'ASC' },
@@ -180,11 +203,8 @@ export class WorkoutService {
     for (let i = 0; i < 7; i++) {
       const d = new Date(monday);
       d.setDate(monday.getDate() + i);
-      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const dayWorkouts = workouts.filter(w => {
-        const wd = new Date(w.workout_date);
-        return wd.getFullYear() === d.getFullYear() && wd.getMonth() === d.getMonth() && wd.getDate() === d.getDate();
-      });
+      const dateStr = this.formatDate(d);
+      const dayWorkouts = workouts.filter(w => this.toDateOnly(w.workout_date) === dateStr);
       dailyWorkouts.push({
         date: dateStr,
         count: dayWorkouts.length,
@@ -193,8 +213,8 @@ export class WorkoutService {
     }
 
     return {
-      weekStart: `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`,
-      weekEnd: `${sunday.getFullYear()}-${String(sunday.getMonth() + 1).padStart(2, '0')}-${String(sunday.getDate()).padStart(2, '0')}`,
+      weekStart: this.formatDate(monday),
+      weekEnd: this.formatDate(sunday),
       totalWorkouts: workouts.length,
       trainingDays,
       totalSets,
@@ -205,10 +225,7 @@ export class WorkoutService {
 
   async getMonthlyStats(userId: number, month: string) {
     // month 格式: 2026-06
-    const startDate = new Date(`${month}-01`);
-    const endDate = new Date(startDate);
-    endDate.setMonth(endDate.getMonth() + 1);
-    endDate.setDate(endDate.getDate() - 1);
+    const { startDate, endDate, daysInMonth } = this.getMonthRange(month);
 
     const workouts = await this.sessionRepository.find({
       where: {
@@ -238,16 +255,15 @@ export class WorkoutService {
     }, 0);
 
     // 每周训练情况
-    const daysInMonth = endDate.getDate();
     const weeklyStats: { week: string; count: number }[] = [];
     let weekStart = 1;
     while (weekStart <= daysInMonth) {
       let weekEnd = Math.min(weekStart + 6, daysInMonth);
-      const wStart = new Date(startDate.getFullYear(), startDate.getMonth(), weekStart);
-      const wEnd = new Date(startDate.getFullYear(), startDate.getMonth(), weekEnd);
+      const wStart = `${month}-${String(weekStart).padStart(2, '0')}`;
+      const wEnd = `${month}-${String(weekEnd).padStart(2, '0')}`;
       const weekWorkouts = workouts.filter(w => {
-        const wd = new Date(w.workout_date);
-        return wd >= wStart && wd <= wEnd;
+        const workoutDate = this.toDateOnly(w.workout_date);
+        return workoutDate >= wStart && workoutDate <= wEnd;
       });
       weeklyStats.push({
         week: `${weekStart}-${weekEnd}日`,

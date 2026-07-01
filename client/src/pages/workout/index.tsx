@@ -173,8 +173,8 @@ export default function WorkoutPage() {
     try {
       setLoading(true)
       
-      // 确保日期格式为 ISO 8601
-      const workoutDate = date.includes('T') ? date : `${date}T00:00:00.000Z`
+      // DATE 字段只需要年月日，避免 UTC 时区导致日历匹配不到记录
+      const workoutDate = date.slice(0, 10)
       
       const data = {
         workout_date: workoutDate,
