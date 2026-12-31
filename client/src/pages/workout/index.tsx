@@ -66,6 +66,13 @@ export default function WorkoutPage() {
   const choices = useQuery<Exercise[]>(selectedBodyPart ? '/exercises?bodyPartId=' + selectedBodyPart.id : null)
   const bodyParts = parts.data || []
   const exercises = choices.data || []
+  // 攀岩只选一次。旧版若填过具体数值或有多条明细，编辑时照常显示并保留。
+  const saved = record.data?.bodyPart.id === selectedBodyPart?.id ? record.data?.details : undefined
+  const simpleClimb = selectedBodyPart?.name === '攀岩' && (!saved?.length || (
+    saved.length === 1 && saved[0].exercise.name === '攀岩' &&
+    !Number(saved[0].weight) && !saved[0].sets_count && !saved[0].reps
+  ))
+  const climb = simpleClimb ? exercises.find(item => item.name === '攀岩') : undefined
 
   useEffect(() => {
     if (!record.data) return
@@ -149,7 +156,8 @@ export default function WorkoutPage() {
         await del('/workouts/' + id)
       } else {
         if (!selectedBodyPart) throw new Error('请选择训练部位')
-        if (!workoutDetails.length) throw new Error('请添加至少一个动作')
+        if (simpleClimb && !climb) throw new Error(choices.loading ? '攀岩选项加载中，请稍候' : '未能加载攀岩选项，请重试')
+        if (!climb && !workoutDetails.length) throw new Error('请添加至少一个动作')
         for (const item of workoutDetails) {
           const problem = validateDetail(item)
           if (problem) throw new Error(problem)
@@ -158,7 +166,7 @@ export default function WorkoutPage() {
           workout_date: date,
           body_part_id: selectedBodyPart.id,
           note,
-          details: workoutDetails.map((item, sort_order) => ({
+          details: climb ? [{ exercise_id: climb.id, sort_order: 0 }] : workoutDetails.map((item, sort_order) => ({
             exercise_id: item.exercise_id,
             weight: Number(item.weight),
             sets_count: Number(item.sets_count),
@@ -201,7 +209,10 @@ export default function WorkoutPage() {
       </View>
 
       {/* 动作列表 */}
-      <View className="section">
+      {simpleClimb && !climb && (
+        <QueryState error={choices.loading ? undefined : choices.error || '未能加载攀岩选项'} retry={choices.retry} />
+      )}
+      {!simpleClimb && <View className="section">
         <View className="section-header">
           <Text className="section-title">训练动作</Text>
           <View className="add-btn" onClick={handleAddExercise}>
@@ -256,14 +267,14 @@ export default function WorkoutPage() {
             </View>
           </View>
         ))}
-      </View>
+      </View>}
 
       {/* 备注 */}
       <View className="section">
         <Text className="section-title">备注</Text>
         <Input
           className="note-input"
-          placeholder="添加备注…"
+          placeholder={simpleClimb ? '可选填攀岩时长，例如 60 分钟' : '添加备注…'}
           maxlength={2000}
           value={note}
           onInput={(e) => setNote(e.detail.value)}

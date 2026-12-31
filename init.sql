@@ -1,3 +1,6 @@
+-- 容器内的 mysql 命令可能默认使用 latin1，显式指定脚本编码。
+SET NAMES utf8mb4;
+
 -- 创建数据库
 CREATE DATABASE IF NOT EXISTS fitness_tracker CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
@@ -77,3 +80,21 @@ INSERT INTO exercises (name, body_part_id) VALUES
   -- 核心动作
   ('卷腹', 6), ('平板支撑', 6), ('悬垂举腿', 6), ('俄罗斯转体', 6), ('死虫', 6)
 ON DUPLICATE KEY UPDATE name = VALUES(name);
+
+-- 存量库仅补齐攀岩。按名称关联，保留已有编号、颜色和记录。
+START TRANSACTION;
+
+INSERT INTO body_parts (name, color)
+SELECT '攀岩', '#127C71'
+FROM (SELECT 1 AS seed) AS source_row
+LEFT JOIN body_parts AS existing ON existing.name = '攀岩'
+WHERE existing.id IS NULL;
+
+-- 兼容需要选择动作的旧版小程序，攀岩只对应一个同名选项。
+INSERT INTO exercises (name, body_part_id)
+SELECT p.name, p.id
+FROM body_parts AS p
+LEFT JOIN exercises AS e ON e.body_part_id = p.id AND e.name = p.name
+WHERE p.name = '攀岩' AND e.id IS NULL;
+
+COMMIT;
