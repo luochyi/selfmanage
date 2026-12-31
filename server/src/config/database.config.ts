@@ -1,13 +1,17 @@
+import { ConfigService } from '@nestjs/config';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 
-export const databaseConfig: TypeOrmModuleOptions = {
-  type: 'mysql',
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT, 10) || 3306,
-  username: process.env.DB_USERNAME || 'root',
-  password: process.env.DB_PASSWORD || 'root',
-  database: process.env.DB_DATABASE || 'fitness_tracker',
-  entities: [__dirname + '/../entities/*.entity{.ts,.js}'],
-  synchronize: true,
-  logging: process.env.NODE_ENV === 'development',
-};
+export function databaseConfig(config: ConfigService): TypeOrmModuleOptions {
+  return {
+    type: 'mysql',
+    host: config.get<string>('DB_HOST') || 'localhost',
+    port: Number.parseInt(config.get<string>('DB_PORT'), 10) || 3306,
+    username: config.get<string>('DB_USERNAME') || 'fitness',
+    password: config.getOrThrow<string>('DB_PASSWORD'),
+    database: config.get<string>('DB_DATABASE') || 'fitness_tracker',
+    entities: [__dirname + '/../entities/*.entity{.ts,.js}'],
+    synchronize: true,
+    logging: config.get<string>('NODE_ENV') === 'development',
+    charset: 'utf8mb4',
+  };
+}

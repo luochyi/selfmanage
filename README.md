@@ -62,14 +62,12 @@ fitness-tracker/
 - Docker 和 Docker Compose（可选）
 - 微信开发者工具
 
-### 2. 启动数据库
+### 2. 准备数据库
+
+Docker Compose 从仓库根目录的 `.env` 读取配置。首次使用请复制 `.env.example` 为 `.env`，分别设置独立的 MySQL 管理密码和业务密码。已有数据库需核对实际账号和权限，修改环境变量不会重置已有账号。
 
 ```bash
-# 使用 Docker 启动 MySQL
-docker-compose up -d mysql
-
-# 或者手动安装 MySQL 并执行初始化脚本
-mysql -u root -p < init.sql
+docker compose up -d mysql
 ```
 
 ### 3. 启动后端服务
@@ -80,8 +78,9 @@ cd server
 # 安装依赖
 npm install
 
-# 配置环境变量（复制 .env.example 并修改）
-cp .env.example .env
+# 首次使用时创建本机配置，已有文件请保留
+cp -n .env.example .env
+# 编辑 .env，填写数据库业务密码和独立生成的 JWT 签名密钥
 
 # 启动开发服务器
 npm run start:dev
@@ -108,27 +107,13 @@ npm run dev:weapp
 
 ## 环境变量配置
 
-### 后端环境变量（.env）
+| 场景 | 模板 | 运行时配置 |
+| --- | --- | --- |
+| 本地 NestJS | [开发模板](server/.env.example) | `server/.env` |
+| PM2 生产部署 | [生产模板](deploy/.env.production.example) | 进程环境变量或服务端工作目录的 `.env` |
+| Docker Compose | [容器模板](.env.example) | 仓库根目录的 `.env` 或 `--env-file` 指定的私有文件 |
 
-```env
-# 服务配置
-PORT=3000
-NODE_ENV=development
-
-# 数据库配置
-DB_HOST=localhost
-DB_PORT=3306
-DB_USERNAME=root
-DB_PASSWORD=root
-DB_DATABASE=fitness_tracker
-
-# JWT 配置
-JWT_SECRET=your-jwt-secret
-
-# 微信小程序配置
-WX_APPID=your-appid
-WX_SECRET=your-secret
-```
+只提交留空的示例。使用不同的随机密码和签名密钥，限制配置文件为仅运行账号可读写。禁止将密钥放在小程序、文档、命令参数、构建产物或 Git 中。服务端要求 `DB_PASSWORD` 和 `JWT_SECRET`，生产环境还要求 `WX_APPID` 与 `WX_SECRET`。开发登录仅在显式设置 `NODE_ENV=development` 时开放。
 
 ## API 接口
 
@@ -163,23 +148,17 @@ WX_SECRET=your-secret
 
 ### Docker 部署
 
+填写仓库根目录 `.env` 中的全部配置后，在仓库根目录执行以下命令。
+
 ```bash
-# 构建并启动所有服务
-docker-compose up -d
-
-# 查看日志
-docker-compose logs -f
-
-# 停止服务
-docker-compose down
+docker compose config --quiet
+docker compose up -d
+docker compose ps
 ```
 
 ### 生产环境配置
 
-1. 修改 `docker-compose.yml` 中的环境变量
-2. 配置微信小程序 AppID 和 Secret
-3. 配置数据库密码
-4. 配置 JWT 密钥
+参见[部署指南](deploy/README.md)和[发布检查清单](deploy/DEPLOY_STEPS.md)。部署前应先轮换所有曾经公开的有效凭证。
 
 ## 开发说明
 

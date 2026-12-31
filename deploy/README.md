@@ -20,8 +20,8 @@
 
 宝塔 → **数据库** → **添加数据库**：
 - 数据库名：`fitness_tracker`
-- 用户名：`fitness`
-- 密码：设置一个强密码（记住这个密码）
+- 用户名使用独立业务账号 `fitness`
+- 密码由密码管理器生成，保存在私有配置中
 - 备注：健身记录数据库
 
 ### 3. 导入数据表
@@ -36,7 +36,7 @@
 
 宝塔 → **文件** → 进入 `/www/wwwroot/` → 创建文件夹 `fitness-server`
 
-将整个项目上传到 `/www/wwwroot/fitness-server/`
+将代码放在 Web 静态目录之外，配置文件不能经 Nginx 下载。下文的项目路径仅为示例。
 
 或者在终端执行：
 ```bash
@@ -46,26 +46,12 @@ git clone https://github.com/luochyi/selfmanage.git fitness-server
 
 #### 2. 配置环境变量
 
-宝塔 → **文件** → 编辑 `/www/wwwroot/fitness-server/server/.env`：
+从 [生产模板](.env.production.example) 复制一份到后端启动目录的 `.env`，已部署的实例请保留现有私有文件。由运行账号在服务器上填写配置，限制文件权限为 `600`。也可以直接通过进程管理器注入环境变量。
 
-```env
-PORT=3000
-NODE_ENV=production
-
-# 数据库配置（替换成你的密码）
-DB_HOST=localhost
-DB_PORT=3306
-DB_USERNAME=fitness
-DB_PASSWORD=你的数据库密码
-DB_DATABASE=fitness_tracker
-
-# JWT 密钥
-JWT_SECRET=your-random-secret-key-here
-
-# 微信小程序
-WX_APPID=wxf29facc70542b8dc
-WX_SECRET=475dd5f16ee9442f4deb7180d5707a8c
-```
+- 仅给后端业务账号授予该库需要的权限，禁止使用 MySQL 管理员账号运行后端。
+- `JWT_SECRET` 使用独立生成的高强度随机密钥。轮换后旧会话将失效，用户需要重新登录。
+- 从微信官方管理后台取得本小程序的 `WX_APPID` 和 `WX_SECRET`。微信密钥仅保存在后端。
+- 任何曾经提交到仓库的真实凭证都应按已公开处理。先在源系统轮换，再更新运行配置。仅删除仓库文件无法撤销旧凭证。
 
 #### 3. 安装依赖并构建
 
@@ -103,15 +89,13 @@ pm2 save
 
 ### 方案B：Docker 部署（可选）
 
+首次部署请按[容器模板](../.env.example)配置仓库根目录的私有 `.env`。设置两套不同的 MySQL 密码，业务账号为 `fitness`。已有数据卷不会因修改环境变量而自动轮换密码，升级前请确认业务账号及其权限，保留现有数据卷。MySQL 的宿主机端口仅绑定回环地址。
+
 ```bash
 cd /www/wwwroot/fitness-server
-docker-compose up -d
-
-# 查看状态
-docker-compose ps
-
-# 查看日志
-docker-compose logs -f
+docker compose config --quiet
+docker compose up -d
+docker compose ps
 ```
 
 ## 三、配置 Nginx 反向代理
@@ -198,21 +182,14 @@ npx taro build --type weapp
 
 ### 2. 测试登录
 
-在小程序中使用「开发测试登录」功能验证
+使用正式微信登录验证本人账号和数据。生产环境的开发登录入口应返回 404。
 
 ## 常见问题
 
 ### 1. 数据库连接失败
 检查 `.env` 中的数据库配置是否正确
 
-### 2. 端口被占用
-```bash
-# 查看占用端口的进程
-netstat -tlnp | grep 3000
-
-# 杀掉进程
-kill -9 PID
-```
+核对监听进程和 PM2 服务名，确认是否重复启动，避免误停其他服务。
 
 ### 3. PM2 服务崩溃
 ```bash

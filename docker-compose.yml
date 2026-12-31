@@ -5,12 +5,12 @@ services:
     container_name: fitness-mysql
     restart: always
     environment:
-      MYSQL_ROOT_PASSWORD: root
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请配置 MySQL 管理密码}
       MYSQL_DATABASE: fitness_tracker
       MYSQL_USER: fitness
-      MYSQL_PASSWORD: fitness123
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请配置数据库业务密码}
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
@@ -30,12 +30,12 @@ services:
       NODE_ENV: production
       DB_HOST: mysql
       DB_PORT: 3306
-      DB_USERNAME: root
-      DB_PASSWORD: root
+      DB_USERNAME: fitness
+      DB_PASSWORD: ${DB_PASSWORD:?请配置数据库业务密码}
       DB_DATABASE: fitness_tracker
-      JWT_SECRET: fitness-tracker-jwt-secret-key-2024
-      WX_APPID: wxf29facc70542b8dc
-      WX_SECRET: 475dd5f16ee9442f4deb7180d5707a8c
+      JWT_SECRET: ${JWT_SECRET:-}
+      WX_APPID: ${WX_APPID:-}
+      WX_SECRET: ${WX_SECRET:-}
     depends_on:
       - mysql
     networks:

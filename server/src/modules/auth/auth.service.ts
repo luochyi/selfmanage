@@ -1,4 +1,5 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { UserService } from '../user/user.service';
 import axios from 'axios';
@@ -8,6 +9,7 @@ export class AuthService {
   constructor(
     private readonly userService: UserService,
     private readonly jwtService: JwtService,
+    private readonly config: ConfigService,
   ) {}
 
   async wxLogin(code: string) {
@@ -67,25 +69,26 @@ export class AuthService {
   }
 
   private async code2Session(code: string) {
-    const appid = process.env.WX_APPID || 'your-appid';
-    const secret = process.env.WX_SECRET || 'your-secret';
-    
-    const url = `https://api.weixin.qq.com/sns/jscode2session?appid=${appid}&secret=${secret}&js_code=${code}&grant_type=authorization_code`;
-    
-    try {
-      const response = await axios.get(url);
-      const data = response.data;
-      
-      if (data.errcode) {
-        throw new Error(data.errmsg);
-      }
-      
-      return {
-        openid: data.openid,
-        session_key: data.session_key,
-      };
-    } catch (error) {
-      throw new UnauthorizedException('微信登录失败: ' + error.message);
+    const appid = this.config.get<string>('WX_APPID');
+    const secret = this.config.get<string>('WX_SECRET');
+    if (!appid?.trim() || !secret?.trim()) {
+      throw new ServiceUnavailableException('微信登录未配置，请联系管理员检查 WX_APPID 和 WX_SECRET');
     }
+
+    // 不将含密钥的请求地址、上游响应正文或底层异常直接返回给客户端。
+    const response = await axios.get('https://api.weixin.qq.com/sns/jscode2session', {
+      params: { appid, secret, js_code: code, grant_type: 'authorization_code' },
+      timeout: 10000,
+      maxRedirects: 0,
+    }).catch(() => {
+      throw new ServiceUnavailableException('无法连接微信登录服务，请稍后重试');
+    });
+
+    const { errcode, openid } = response.data ?? {};
+    if (errcode || !openid) {
+      const reason = Number.isInteger(errcode) ? `微信错误码 ${errcode}` : '微信未返回用户标识';
+      throw new UnauthorizedException(`微信登录失败（${reason}），请重新登录或联系管理员`);
+    }
+    return { openid };
   }
 }
