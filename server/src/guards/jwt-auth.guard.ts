@@ -1,15 +1,14 @@
-import { Injectable, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
-  canActivate(context: ExecutionContext) {
-    return super.canActivate(context);
-  }
-
   handleRequest(err, user, info) {
-    if (err || !user) {
-      throw err || new UnauthorizedException('请先登录');
+    if (err) throw err;
+    if (!user) {
+      if (info?.name === 'TokenExpiredError') throw new UnauthorizedException('登录已过期，请重新登录');
+      if (info?.name === 'JsonWebTokenError') throw new UnauthorizedException('登录凭证无效，请重新登录');
+      throw new UnauthorizedException('请先登录');
     }
     return user;
   }

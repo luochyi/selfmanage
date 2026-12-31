@@ -62,3 +62,17 @@ coverage/
 # Excel
 *.xlsx
 *.xls
+
+# 微信工具本机配置、密钥、备份和临时构建缓存
+*.key
+*.pem
+*.p12
+*.pfx
+*.sql.gz
+*.sql.bak
+*.dump
+*.env.bak
+*.env.production.bak
+client/.swc/
+client/project.config.json
+client/project.private.config.json

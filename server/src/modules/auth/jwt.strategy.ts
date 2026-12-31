@@ -6,24 +6,22 @@ import { UserService } from '../user/user.service';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(
-    private readonly userService: UserService,
-    private readonly configService: ConfigService,
-  ) {
+  constructor(private readonly userService: UserService, config: ConfigService) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
+      algorithms: ['HS256'],
+      secretOrKey: config.getOrThrow<string>('JWT_SECRET'),
     });
   }
 
-  async validate(payload: any) {
-    const user = await this.userService.findById(payload.sub);
-    
-    if (!user) {
-      throw new UnauthorizedException('用户不存在');
+  async validate(payload: { sub: number; exp: number }) {
+    if (!Number.isSafeInteger(payload.sub) || payload.sub < 1 || !Number.isSafeInteger(payload.exp)) {
+      throw new UnauthorizedException('登录凭证无效，请重新登录');
     }
-    
-    return { userId: user.id, openid: user.openid };
+    if (!(await this.userService.exists(payload.sub))) {
+      throw new UnauthorizedException('账号已失效，请重新登录');
+    }
+    return { userId: payload.sub };
   }
 }

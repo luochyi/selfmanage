@@ -1,11 +1,17 @@
-import { Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { UserService } from '../user/user.service';
-import axios from 'axios';
+
+interface WechatSession {
+  openid?: string;
+  errcode?: number;
+}
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly userService: UserService,
     private readonly jwtService: JwtService,
@@ -13,82 +19,52 @@ export class AuthService {
   ) {}
 
   async wxLogin(code: string) {
-    // 1. 用 code 换取 openid
-    const wxResult = await this.code2Session(code);
-    
-    // 2. 查找或创建用户
-    let user = await this.userService.findByOpenid(wxResult.openid);
-    
-    if (!user) {
-      user = await this.userService.create({
-        openid: wxResult.openid,
-        nickname: `用户${wxResult.openid.slice(-6)}`,
-      });
-    }
-    
-    // 3. 生成 JWT token
-    const payload = { sub: user.id, openid: user.openid };
-    const token = this.jwtService.sign(payload);
-    
-    return {
-      token,
-      user: {
-        id: user.id,
-        nickname: user.nickname,
-        avatar_url: user.avatar_url,
-      },
-    };
+    return this.login(await this.code2Session(code), '健身用户');
   }
 
-  // 开发环境模拟登录（固定使用同一个用户）
   async devLogin() {
-    const devOpenid = 'dev_user_test';
-    
-    // 查找或创建开发用户
-    let user = await this.userService.findByOpenid(devOpenid);
-    
-    if (!user) {
-      user = await this.userService.create({
-        openid: devOpenid,
-        nickname: '开发测试用户',
-      });
-    }
-    
-    // 生成 JWT token
-    const payload = { sub: user.id, openid: user.openid };
-    const token = this.jwtService.sign(payload);
-    
+    return this.login('dev_user_test', '开发测试用户');
+  }
+
+  private async login(openid: string, nickname: string) {
+    const user = await this.userService.findOrCreate(openid, nickname);
     return {
-      token,
-      user: {
-        id: user.id,
-        nickname: user.nickname,
-        avatar_url: user.avatar_url,
-      },
+      token: this.jwtService.sign({ sub: user.id }),
+      user: { id: user.id, nickname: user.nickname, avatar_url: user.avatar_url },
     };
   }
 
-  private async code2Session(code: string) {
+  private async code2Session(code: string): Promise<string> {
     const appid = this.config.get<string>('WX_APPID');
     const secret = this.config.get<string>('WX_SECRET');
     if (!appid?.trim() || !secret?.trim()) {
-      throw new ServiceUnavailableException('微信登录未配置，请联系管理员检查 WX_APPID 和 WX_SECRET');
+      throw new ServiceUnavailableException('微信登录未配置，请联系管理员检查微信应用设置');
+    }
+    const endpoint = new URL('https://api.weixin.qq.com/sns/jscode2session');
+    endpoint.search = new URLSearchParams({ appid, secret, js_code: code, grant_type: 'authorization_code' }).toString();
+
+    let result: WechatSession;
+    try {
+      const response = await fetch(endpoint, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      result = await response.json() as WechatSession;
+    } catch (error) {
+      // 不记录请求地址、原始响应或会话信息。
+      const timeout = error instanceof Error && error.name === 'TimeoutError';
+      this.logger.warn('微信登录服务请求异常，类型 ' + (error instanceof Error ? error.name : 'unknown'));
+      throw new ServiceUnavailableException(timeout ? '微信登录服务超时，请重试' : '微信登录服务暂时不可用，请稍后重试');
     }
 
-    // 不将含密钥的请求地址、上游响应正文或底层异常直接返回给客户端。
-    const response = await axios.get('https://api.weixin.qq.com/sns/jscode2session', {
-      params: { appid, secret, js_code: code, grant_type: 'authorization_code' },
-      timeout: 10000,
-      maxRedirects: 0,
-    }).catch(() => {
-      throw new ServiceUnavailableException('无法连接微信登录服务，请稍后重试');
-    });
-
-    const { errcode, openid } = response.data ?? {};
-    if (errcode || !openid) {
-      const reason = Number.isInteger(errcode) ? `微信错误码 ${errcode}` : '微信未返回用户标识';
-      throw new UnauthorizedException(`微信登录失败（${reason}），请重新登录或联系管理员`);
+    if (result?.errcode === 40013 || result?.errcode === 40125) {
+      throw new ServiceUnavailableException('微信应用配置无效，请联系管理员核对应用凭证');
     }
-    return { openid };
+    if (result?.errcode === 40029 || result?.errcode === 40163) {
+      throw new UnauthorizedException('微信临时登录凭证已失效，请重新登录');
+    }
+    if (result?.errcode || typeof result?.openid !== 'string' || !result.openid || result.openid.length > 100) {
+      const reason = Number.isInteger(result?.errcode) ? '微信错误码 ' + result.errcode : '微信未返回用户标识';
+      throw new ServiceUnavailableException('微信登录失败（' + reason + '），请稍后重试');
+    }
+    return result.openid;
   }
 }

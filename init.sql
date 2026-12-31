@@ -3,9 +3,53 @@ CREATE DATABASE IF NOT EXISTS fitness_tracker CHARACTER SET utf8mb4 COLLATE utf8
 
 USE fitness_tracker;
 
--- 添加唯一索引防止重复插入
-ALTER TABLE body_parts ADD UNIQUE INDEX uk_name (name);
-ALTER TABLE exercises ADD UNIQUE INDEX uk_name_bodypart (name, body_part_id);
+-- 仅用于空库初始化，生产升级不会执行本脚本。
+CREATE TABLE IF NOT EXISTS users (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  openid VARCHAR(100) NOT NULL UNIQUE,
+  nickname VARCHAR(50),
+  avatar_url VARCHAR(500),
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS body_parts (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(20) NOT NULL UNIQUE,
+  color VARCHAR(20)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS exercises (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(50) NOT NULL,
+  body_part_id INT NOT NULL,
+  description TEXT,
+  UNIQUE KEY uk_name_bodypart (name, body_part_id),
+  FOREIGN KEY (body_part_id) REFERENCES body_parts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS workout_sessions (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  workout_date DATE NOT NULL,
+  body_part_id INT NOT NULL,
+  note TEXT,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  INDEX idx_user_date (user_id, workout_date),
+  FOREIGN KEY (user_id) REFERENCES users(id),
+  FOREIGN KEY (body_part_id) REFERENCES body_parts(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS workout_details (
+  id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  session_id INT NOT NULL,
+  exercise_id INT NOT NULL,
+  weight DECIMAL(6,1),
+  sets_count INT,
+  reps INT,
+  sort_order INT NOT NULL DEFAULT 0,
+  FOREIGN KEY (session_id) REFERENCES workout_sessions(id),
+  FOREIGN KEY (exercise_id) REFERENCES exercises(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 插入训练部位数据
 INSERT INTO body_parts (name, color) VALUES

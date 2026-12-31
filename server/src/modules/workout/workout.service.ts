@@ -1,284 +1,195 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, Like } from 'typeorm';
-import { WorkoutSession } from '../../entities/workout-session.entity';
+import { Between, EntityManager, FindOptionsWhere, In, Repository } from 'typeorm';
+import { BodyPart } from '../../entities/body-part.entity';
+import { Exercise } from '../../entities/exercise.entity';
 import { WorkoutDetail } from '../../entities/workout-detail.entity';
-import { CreateWorkoutDto, UpdateWorkoutDto } from './dto/workout.dto';
+import { WorkoutSession } from '../../entities/workout-session.entity';
+import { CreateWorkoutDto, UpdateWorkoutDto, WorkoutQuery } from './dto/workout.dto';
+
+interface StatRow {
+  day: string;
+  partId: number;
+  name: string;
+  color: string;
+  sets: string;
+}
+
+function monthRange(month: string) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  return { start: month + '-01', end: month + '-' + days, days };
+}
 
 @Injectable()
 export class WorkoutService {
-  constructor(
-    @InjectRepository(WorkoutSession)
-    private readonly sessionRepository: Repository<WorkoutSession>,
-    @InjectRepository(WorkoutDetail)
-    private readonly detailRepository: Repository<WorkoutDetail>,
-  ) {}
+  constructor(@InjectRepository(WorkoutSession) private readonly sessions: Repository<WorkoutSession>) {}
 
-  private toDateOnly(value: string | Date): string {
-    if (value instanceof Date) {
-      return this.formatDate(value);
+  async getMonthlyWorkouts(userId: number, { month, date, view }: WorkoutQuery) {
+    if (date && !date.startsWith(month + '-')) {
+      throw new BadRequestException('查询日期必须位于当前月份');
     }
-
-    return value.slice(0, 10);
+    const { start, end } = monthRange(month);
+    const where = { user_id: userId, workout_date: date || Between(start, end) };
+    if (view === 'calendar') {
+      // 日历仅需日期和部位，避免每次切换月份都读取整月动作明细。
+      return this.sessions.find({
+        select: { id: true, workout_date: true, body_part_id: true, bodyPart: { id: true, name: true, color: true } },
+        where,
+        relations: { bodyPart: true },
+        order: { workout_date: 'ASC', id: 'ASC' },
+      });
+    }
+    return this.loadDetails(this.sessions.manager, where);
   }
 
-  private parseDateOnly(value: string): Date {
-    const [year, month, day] = this.toDateOnly(value).split('-').map(Number);
-    return new Date(year, month - 1, day);
-  }
-
-  private formatDate(date: Date): string {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  }
-
-  private getMonthRange(month: string) {
-    const [year, monthNumber] = month.split('-').map(Number);
-    const daysInMonth = new Date(year, monthNumber, 0).getDate();
-
-    return {
-      startDate: `${month}-01`,
-      endDate: `${month}-${String(daysInMonth).padStart(2, '0')}`,
-      daysInMonth,
-    };
-  }
-
-  async getMonthlyWorkouts(userId: number, month: string) {
-    // month 格式: 2026-06
-    const { startDate, endDate } = this.getMonthRange(month);
-
-    const workouts = await this.sessionRepository.find({
-      where: {
-        user_id: userId,
-        workout_date: Between(startDate, endDate),
+  private loadDetails(manager: EntityManager, where: FindOptionsWhere<WorkoutSession>) {
+    return manager.find(WorkoutSession, {
+      where,
+      select: {
+        id: true, workout_date: true, body_part_id: true, note: true,
+        bodyPart: { id: true, name: true, color: true },
+        details: {
+          id: true, exercise_id: true, weight: true, sets_count: true, reps: true, sort_order: true,
+          exercise: { id: true, name: true },
+        },
       },
-      relations: ['bodyPart', 'details', 'details.exercise'],
-      order: { workout_date: 'ASC' },
+      relations: { bodyPart: true, details: { exercise: true } },
+      order: { workout_date: 'ASC', id: 'ASC', details: { sort_order: 'ASC', id: 'ASC' } },
     });
-
-    return workouts;
   }
 
-  async getWorkoutDetail(userId: number, workoutId: number) {
-    const workout = await this.sessionRepository.findOne({
-      where: { id: workoutId, user_id: userId },
-      relations: ['bodyPart', 'details', 'details.exercise'],
-    });
-
-    if (!workout) {
-      throw new NotFoundException('训练记录不存在');
-    }
-
-    return workout;
+  async getWorkoutDetail(userId: number, id: number, manager = this.sessions.manager) {
+    const [session] = await this.loadDetails(manager, { user_id: userId, id });
+    if (!session) throw new NotFoundException('训练记录不存在');
+    return session;
   }
 
-  async createWorkout(userId: number, createWorkoutDto: CreateWorkoutDto) {
-    const { workout_date, body_part_id, note, details } = createWorkoutDto;
-
-    // 创建训练会话
-    const session = this.sessionRepository.create({
-      user_id: userId,
-      workout_date: this.toDateOnly(workout_date),
-      body_part_id,
-      note,
+  private async lockSession(manager: EntityManager, userId: number, id: number) {
+    const session = await manager.findOne(WorkoutSession, {
+      where: { user_id: userId, id },
+      lock: { mode: 'pessimistic_write' },
     });
-
-    const savedSession = await this.sessionRepository.save(session);
-
-    // 创建训练明细
-    if (details && details.length > 0) {
-      const workoutDetails = details.map((detail, index) =>
-        this.detailRepository.create({
-          session_id: savedSession.id,
-          exercise_id: detail.exercise_id,
-          weight: detail.weight,
-          sets_count: detail.sets_count,
-          reps: detail.reps,
-          sort_order: detail.sort_order || index,
-        }),
-      );
-
-      await this.detailRepository.save(workoutDetails);
-    }
-
-    return await this.getWorkoutDetail(userId, savedSession.id);
+    if (!session) throw new NotFoundException('训练记录不存在');
+    return session;
   }
 
-  async updateWorkout(userId: number, workoutId: number, updateWorkoutDto: UpdateWorkoutDto) {
-    const workout = await this.sessionRepository.findOne({
-      where: { id: workoutId, user_id: userId },
+  private async checkExercises(manager: EntityManager, partId: number, details: CreateWorkoutDto['details']) {
+    if (!(await manager.existsBy(BodyPart, { id: partId }))) {
+      throw new BadRequestException('训练部位不存在，请重新选择');
+    }
+    const ids = [...new Set(details.map(d => d.exercise_id))];
+    if (ids.length && await manager.countBy(Exercise, { id: In(ids), body_part_id: partId }) !== ids.length) {
+      throw new BadRequestException('训练动作不存在或与部位不匹配，请重新选择');
+    }
+  }
+
+  private async insertDetails(manager: EntityManager, id: number, details: CreateWorkoutDto['details']) {
+    if (details.length === 0) return;
+    await manager.insert(WorkoutDetail, details.map((d, index) => ({
+      session_id: id,
+      exercise_id: d.exercise_id,
+      weight: d.weight,
+      sets_count: d.sets_count,
+      reps: d.reps,
+      sort_order: d.sort_order ?? index,
+    })));
+  }
+
+  createWorkout(userId: number, dto: CreateWorkoutDto) {
+    return this.sessions.manager.transaction(async manager => {
+      const { details, ...data } = dto;
+      await this.checkExercises(manager, data.body_part_id, details);
+      const session = await manager.save(WorkoutSession, { ...data, user_id: userId });
+      await this.insertDetails(manager, session.id, details);
+      return this.getWorkoutDetail(userId, session.id, manager);
     });
+  }
 
-    if (!workout) {
-      throw new NotFoundException('训练记录不存在');
-    }
-
-    const { details, ...updateData } = updateWorkoutDto;
-
-    // 更新会话信息
-    if (updateData.workout_date) {
-      updateData.workout_date = this.toDateOnly(updateData.workout_date);
-    }
-    
-    await this.sessionRepository.update(workoutId, updateData);
-
-    // 如果提供了新的明细，则删除旧的并创建新的
-    if (details) {
-      await this.detailRepository.delete({ session_id: workoutId });
-      
-      if (details.length > 0) {
-        const workoutDetails = details.map((detail, index) =>
-          this.detailRepository.create({
-            session_id: workoutId,
-            exercise_id: detail.exercise_id,
-            weight: detail.weight,
-            sets_count: detail.sets_count,
-            reps: detail.reps,
-            sort_order: detail.sort_order || index,
-          }),
-        );
-        
-        await this.detailRepository.save(workoutDetails);
+  updateWorkout(userId: number, id: number, dto: UpdateWorkoutDto) {
+    return this.sessions.manager.transaction(async manager => {
+      const session = await this.lockSession(manager, userId, id);
+      const { details, ...changes } = dto;
+      if (details === undefined && dto.body_part_id !== undefined && dto.body_part_id !== session.body_part_id) {
+        throw new BadRequestException('变更训练部位时请同时提交该部位的动作明细');
       }
-    }
-
-    return await this.getWorkoutDetail(userId, workoutId);
+      if (details !== undefined) {
+        await this.checkExercises(manager, dto.body_part_id ?? session.body_part_id, details);
+        await manager.delete(WorkoutDetail, { session_id: id });
+        await this.insertDetails(manager, id, details);
+      }
+      if (Object.keys(changes).length) {
+        await manager.update(WorkoutSession, { id, user_id: userId }, changes);
+      }
+      return this.getWorkoutDetail(userId, id, manager);
+    });
   }
 
-  async deleteWorkout(userId: number, workoutId: number) {
-    const workout = await this.sessionRepository.findOne({
-      where: { id: workoutId, user_id: userId },
+  deleteWorkout(userId: number, id: number) {
+    return this.sessions.manager.transaction(async manager => {
+      await this.lockSession(manager, userId, id);
+      await manager.delete(WorkoutDetail, { session_id: id });
+      await manager.delete(WorkoutSession, { id, user_id: userId });
     });
+  }
 
-    if (!workout) {
-      throw new NotFoundException('训练记录不存在');
+  // 按训练会话聚合组数，保留没有明细的会话，不读取动作、备注等无关内容。
+  private async summarize(userId: number, start: string, end: string) {
+    const rows = await this.sessions.createQueryBuilder('s')
+      .innerJoin('s.bodyPart', 'p')
+      .leftJoin('s.details', 'd')
+      .select("DATE_FORMAT(s.workout_date, '%Y-%m-%d')", 'day')
+      .addSelect('p.id', 'partId')
+      .addSelect('p.name', 'name')
+      .addSelect('p.color', 'color')
+      .addSelect('COALESCE(SUM(d.sets_count), 0)', 'sets')
+      .where('s.user_id = :userId AND s.workout_date BETWEEN :start AND :end', { userId, start, end })
+      .groupBy('s.id, s.workout_date, p.id, p.name, p.color')
+      .orderBy('s.workout_date', 'ASC')
+      .addOrderBy('s.id', 'ASC')
+      .getRawMany<StatRow>();
+
+    const days = new Map<string, string[]>();
+    const parts = new Map<number, { name: string; color: string; count: number }>();
+    let totalSets = 0;
+    for (const row of rows) {
+      if (!days.has(row.day)) days.set(row.day, []);
+      days.get(row.day).push(row.name);
+      if (!parts.has(row.partId)) parts.set(row.partId, { name: row.name, color: row.color, count: 0 });
+      parts.get(row.partId).count++;
+      totalSets += Number(row.sets);
     }
-
-    // 先删除明细
-    await this.detailRepository.delete({ session_id: workoutId });
-    
-    // 再删除会话
-    await this.sessionRepository.delete(workoutId);
+    return {
+      days,
+      totals: { totalWorkouts: rows.length, trainingDays: days.size, totalSets, bodyPartStats: [...parts.values()] },
+    };
   }
 
   async getWeeklyStats(userId: number, date: string) {
-    // date 格式: 2026-06-08，计算该周的周一到周日
-    const dateObj = this.parseDateOnly(date);
-    const day = dateObj.getDay();
-    const diff = day === 0 ? 6 : day - 1; // 周一为起始
-    const monday = new Date(dateObj);
-    monday.setDate(dateObj.getDate() - diff);
-    
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-
-    const workouts = await this.sessionRepository.find({
-      where: {
-        user_id: userId,
-        workout_date: Between(this.formatDate(monday), this.formatDate(sunday)),
-      },
-      relations: ['bodyPart', 'details', 'details.exercise'],
-      order: { workout_date: 'ASC' },
+    const day = new Date(date + 'T00:00:00Z');
+    const monday = day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000;
+    const dateAt = (offset: number) => new Date(monday + offset * 86400000).toISOString().slice(0, 10);
+    const weekStart = dateAt(0);
+    const weekEnd = dateAt(6);
+    const { days, totals } = await this.summarize(userId, weekStart, weekEnd);
+    const dailyWorkouts = Array.from({ length: 7 }, (_, index) => {
+      const date = dateAt(index);
+      const parts = days.get(date) ?? [];
+      return { date, count: parts.length, parts };
     });
-
-    // 统计各肌群训练次数
-    const bodyPartStats: Record<string, { name: string; color: string; count: number }> = {};
-    workouts.forEach(w => {
-      const key = String(w.body_part_id);
-      if (!bodyPartStats[key]) {
-        bodyPartStats[key] = { name: w.bodyPart.name, color: w.bodyPart.color, count: 0 };
-      }
-      bodyPartStats[key].count++;
-    });
-
-    // 训练天数
-    const trainingDays = new Set(workouts.map(w => w.workout_date)).size;
-
-    // 总组数
-    const totalSets = workouts.reduce((sum, w) => {
-      return sum + (w.details || []).reduce((s, d) => s + (d.sets_count || 0), 0);
-    }, 0);
-
-    // 每日训练情况（周一到周日）
-    const dailyWorkouts: { date: string; count: number; parts: string[] }[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
-      const dateStr = this.formatDate(d);
-      const dayWorkouts = workouts.filter(w => this.toDateOnly(w.workout_date) === dateStr);
-      dailyWorkouts.push({
-        date: dateStr,
-        count: dayWorkouts.length,
-        parts: dayWorkouts.map(w => w.bodyPart.name),
-      });
-    }
-
-    return {
-      weekStart: this.formatDate(monday),
-      weekEnd: this.formatDate(sunday),
-      totalWorkouts: workouts.length,
-      trainingDays,
-      totalSets,
-      bodyPartStats: Object.values(bodyPartStats),
-      dailyWorkouts,
-    };
+    return { weekStart, weekEnd, ...totals, dailyWorkouts };
   }
 
   async getMonthlyStats(userId: number, month: string) {
-    // month 格式: 2026-06
-    const { startDate, endDate, daysInMonth } = this.getMonthRange(month);
-
-    const workouts = await this.sessionRepository.find({
-      where: {
-        user_id: userId,
-        workout_date: Between(startDate, endDate),
-      },
-      relations: ['bodyPart', 'details', 'details.exercise'],
-      order: { workout_date: 'ASC' },
-    });
-
-    // 统计各肌群训练次数
-    const bodyPartStats: Record<string, { name: string; color: string; count: number }> = {};
-    workouts.forEach(w => {
-      const key = String(w.body_part_id);
-      if (!bodyPartStats[key]) {
-        bodyPartStats[key] = { name: w.bodyPart.name, color: w.bodyPart.color, count: 0 };
-      }
-      bodyPartStats[key].count++;
-    });
-
-    // 训练天数
-    const trainingDays = new Set(workouts.map(w => w.workout_date)).size;
-
-    // 总组数
-    const totalSets = workouts.reduce((sum, w) => {
-      return sum + (w.details || []).reduce((s, d) => s + (d.sets_count || 0), 0);
-    }, 0);
-
-    // 每周训练情况
-    const weeklyStats: { week: string; count: number }[] = [];
-    let weekStart = 1;
-    while (weekStart <= daysInMonth) {
-      let weekEnd = Math.min(weekStart + 6, daysInMonth);
-      const wStart = `${month}-${String(weekStart).padStart(2, '0')}`;
-      const wEnd = `${month}-${String(weekEnd).padStart(2, '0')}`;
-      const weekWorkouts = workouts.filter(w => {
-        const workoutDate = this.toDateOnly(w.workout_date);
-        return workoutDate >= wStart && workoutDate <= wEnd;
-      });
-      weeklyStats.push({
-        week: `${weekStart}-${weekEnd}日`,
-        count: weekWorkouts.length,
-      });
-      weekStart = weekEnd + 1;
+    const range = monthRange(month);
+    const { days, totals } = await this.summarize(userId, range.start, range.end);
+    const weeklyStats = Array.from({ length: Math.ceil(range.days / 7) }, (_, index) => ({
+      week: (index * 7 + 1) + '-' + Math.min((index + 1) * 7, range.days) + '日',
+      count: 0,
+    }));
+    for (const [date, parts] of days) {
+      weeklyStats[Math.floor((Number(date.slice(-2)) - 1) / 7)].count += parts.length;
     }
-
-    return {
-      month,
-      totalWorkouts: workouts.length,
-      trainingDays,
-      totalSets,
-      bodyPartStats: Object.values(bodyPartStats),
-      weeklyStats,
-    };
+    return { month, ...totals, weeklyStats };
   }
 }

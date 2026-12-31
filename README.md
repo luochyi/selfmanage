@@ -18,7 +18,7 @@
 
 ### 后端
 - NestJS + TypeORM
-- MySQL 8.0
+- MySQL 8.4（新环境）
 - JWT 认证
 - Docker 容器化
 
@@ -57,7 +57,7 @@ fitness-tracker/
 ### 1. 环境准备
 
 确保已安装：
-- Node.js 18+
+- Node.js 22.13+，建议使用 Node.js 24
 - npm 或 yarn
 - Docker 和 Docker Compose（可选）
 - 微信开发者工具
@@ -68,6 +68,8 @@ Docker Compose 从仓库根目录的 `.env` 读取配置。首次使用请复制
 
 ```bash
 docker compose up -d mysql
+# 在容器就绪后，将本机容器生成的公钥复制到后端目录
+docker compose cp mysql:/var/lib/mysql/public_key.pem server/mysql-public.pem
 ```
 
 ### 3. 启动后端服务
@@ -81,6 +83,7 @@ npm install
 # 首次使用时创建本机配置，已有文件请保留
 cp -n .env.example .env
 # 编辑 .env，填写数据库业务密码和独立生成的 JWT 签名密钥
+# 本机访问上述容器还需设置 DB_SERVER_PUBLIC_KEY_PATH=./mysql-public.pem
 
 # 启动开发服务器
 npm run start:dev
@@ -110,7 +113,7 @@ npm run dev:weapp
 | 场景 | 模板 | 运行时配置 |
 | --- | --- | --- |
 | 本地 NestJS | [开发模板](server/.env.example) | `server/.env` |
-| PM2 生产部署 | [生产模板](deploy/.env.production.example) | 进程环境变量或服务端工作目录的 `.env` |
+| systemd 生产部署 | [生产模板](deploy/.env.production.example) | `/etc/selfmanage/server.env`，仅 root 可读写 |
 | Docker Compose | [容器模板](.env.example) | 仓库根目录的 `.env` 或 `--env-file` 指定的私有文件 |
 
 只提交留空的示例。使用不同的随机密码和签名密钥，限制配置文件为仅运行账号可读写。禁止将密钥放在小程序、文档、命令参数、构建产物或 Git 中。服务端要求 `DB_PASSWORD` 和 `JWT_SECRET`，生产环境还要求 `WX_APPID` 与 `WX_SECRET`。开发登录仅在显式设置 `NODE_ENV=development` 时开放。
@@ -118,10 +121,12 @@ npm run dev:weapp
 ## API 接口
 
 ### 认证接口
-- `GET /api/auth/wx-login?code=xxx` - 微信登录
+- `POST /api/auth/wx-login` 通过 JSON 请求体的 `code` 登录，保持对已发布旧客户端的兼容
 
 ### 训练记录
 - `GET /api/workouts?month=2026-06` - 获取月度训练数据
+- `GET /api/workouts?month=2026-06&view=calendar` - 获取日历摘要
+- `GET /api/workouts?month=2026-06&date=2026-06-01` - 获取指定日期的明细
 - `GET /api/workouts/:id` - 获取训练详情
 - `POST /api/workouts` - 创建训练记录
 - `PUT /api/workouts/:id` - 更新训练记录
@@ -145,6 +150,10 @@ npm run dev:weapp
 - **核心**：卷腹、平板支撑、悬垂举腿、俄罗斯转体、死虫
 
 ## 部署
+
+### 独立服务
+
+小内存主机可通过 [systemd 托管 NestJS](deploy/README.md)，复用原有数据库与 HTTPS。
 
 ### Docker 部署
 

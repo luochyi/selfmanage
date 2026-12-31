@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { databaseConfig } from './config/database.config';
 import { validateEnvironment } from './config/environment';
 import { AuthModule } from './modules/auth/auth.module';
@@ -11,21 +13,18 @@ import { BodyPartModule } from './modules/body-part/body-part.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({
-      isGlobal: true,
-      validate: validateEnvironment,
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
+    TypeOrmModule.forRootAsync({ inject: [ConfigService], useFactory: databaseConfig }),
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60000, limit: 120 }],
+      errorMessage: '请求过于频繁，请稍后再试',
     }),
-    TypeOrmModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: databaseConfig,
-    }),
-
-    // 业务模块
     AuthModule,
     UserModule,
     WorkoutModule,
     ExerciseModule,
     BodyPartModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}
