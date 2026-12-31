@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Between, EntityManager, FindOptionsWhere, In, Repository } from 'typeorm';
 import { BodyPart } from '../../entities/body-part.entity';
 import { Exercise } from '../../entities/exercise.entity';
+import { User } from '../../entities/user.entity';
 import { WorkoutDetail } from '../../entities/workout-detail.entity';
 import { WorkoutSession } from '../../entities/workout-session.entity';
 import { CreateWorkoutDto, UpdateWorkoutDto, WorkoutQuery } from './dto/workout.dto';
@@ -96,13 +97,36 @@ export class WorkoutService {
     })));
   }
 
+  private async insertSession(manager: EntityManager, userId: number, dto: CreateWorkoutDto) {
+    const { details, ...data } = dto;
+    await this.checkExercises(manager, data.body_part_id, details);
+    const session = await manager.save(WorkoutSession, { ...data, user_id: userId });
+    await this.insertDetails(manager, session.id, details);
+    return session.id;
+  }
+
   createWorkout(userId: number, dto: CreateWorkoutDto) {
     return this.sessions.manager.transaction(async manager => {
-      const { details, ...data } = dto;
-      await this.checkExercises(manager, data.body_part_id, details);
-      const session = await manager.save(WorkoutSession, { ...data, user_id: userId });
-      await this.insertDetails(manager, session.id, details);
-      return this.getWorkoutDetail(userId, session.id, manager);
+      const id = await this.insertSession(manager, userId, dto);
+      return this.getWorkoutDetail(userId, id, manager);
+    });
+  }
+
+  // 仅保存服务端核对过的草稿，同日同类已存在则跳过。整批写入共用一个事务。
+  createFromDraft(userId: number, records: CreateWorkoutDto[]) {
+    return this.sessions.manager.transaction(async manager => {
+      await manager.findOneOrFail(User, {
+        where: { id: userId }, select: { id: true }, lock: { mode: 'pessimistic_write' },
+      });
+      const created: number[] = [];
+      for (const record of records) {
+        const existing = await manager.findOne(WorkoutSession, {
+          where: { user_id: userId, workout_date: record.workout_date, body_part_id: record.body_part_id },
+          select: { id: true }, lock: { mode: 'pessimistic_write' },
+        });
+        if (!existing) created.push(await this.insertSession(manager, userId, record));
+      }
+      return created;
     });
   }
 

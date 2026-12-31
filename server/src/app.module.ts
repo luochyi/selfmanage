@@ -10,6 +10,7 @@ import { UserModule } from './modules/user/user.module';
 import { WorkoutModule } from './modules/workout/workout.module';
 import { ExerciseModule } from './modules/exercise/exercise.module';
 import { BodyPartModule } from './modules/body-part/body-part.module';
+import { AssistantModule } from './modules/assistant/assistant.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { BodyPartModule } from './modules/body-part/body-part.module';
     WorkoutModule,
     ExerciseModule,
     BodyPartModule,
+    AssistantModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

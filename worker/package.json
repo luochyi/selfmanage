@@ -1,0 +1,17 @@
+{
+  "name": "selfmanage-codex-worker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=22.15" },
+  "scripts": {
+    "start": "node main.js",
+    "status": "node main.js status",
+    "stop": "node main.js stop",
+    "pair": "node main.js pair",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "2.1.3"
+  }
+}

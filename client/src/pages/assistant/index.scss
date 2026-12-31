@@ -1,0 +1,53 @@
+.ai-page {
+  padding: 28px 28px calc(64px + env(safe-area-inset-bottom));
+  line-height: 1.55;
+  word-break: break-word;
+}
+.ai-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.ai-top { min-height: 64px; margin-bottom: 24px; }
+.ai-label { color: #2159a1; font-size: 28px; font-weight: 600; }
+.ai-clear { color: #61718a; font-size: 26px; padding: 12px 0 12px 20px; }
+.ai-intro { margin: 64px 8px 36px; }
+.ai-title { font-size: 46px; font-weight: 650; letter-spacing: 1px; }
+.ai-lead { font-size: 28px; color: #5e7089; margin: 12px 0 36px; }
+.ai-sample {
+  background: linear-gradient(125deg, #e6f0fc, #e4eff8);
+  color: #304e77;
+  border-radius: 26px;
+  padding: 26px 30px;
+  font-size: 28px;
+}
+.ai-example { color: #3566a6; font-size: 24px; font-weight: 600; margin-bottom: 8px; }
+.ai-card {
+  margin: 20px 0;
+  padding: 28px;
+  border-radius: 28px;
+  background: #fff;
+  box-shadow: 0 6px 26px rgba(34, 62, 96, .045);
+}
+.ai-bubble {
+  background: #2466bc;
+  color: white;
+  max-width: 88%;
+  margin: 16px 0 16px auto;
+  width: fit-content;
+  padding: 22px 28px;
+  border-radius: 28px 28px 6px 28px;
+  white-space: pre-wrap;
+}
+.ai-preview-title { font-size: 32px; font-weight: 650; }
+.ai-group { padding-top: 20px; margin-top: 20px; border-top: 1px solid #e8eef6; }
+.ai-part { font-weight: 600; color: #24599b; }
+.ai-date, .ai-count { color: #61728a; font-size: 24px; }
+.ai-values { flex-shrink: 0; font-variant-numeric: tabular-nums; color: #203b60; font-weight: 500; }
+.ai-item { margin-top: 12px; color: #354d6a; }
+.ai-duplicate .ai-item, .ai-duplicate .ai-part, .ai-duplicate .ai-values { color: #73849b; }
+.ai-warning { padding: 18px 22px; margin-top: 20px; background: #fff6e5; color: #855409; border-radius: 18px; font-size: 25px; }
+.ai-hint, .ai-status { color: #5a6e8b; }
+.ai-textarea { display: block; width: 100%; min-height: 138px; max-height: 400px; margin-bottom: 20px; font-size: 30px; line-height: 1.6; }
+.ai-send, .ai-save { border-radius: 20px; color: white; text-align: center; font-weight: 600; background: #2365bd; }
+.ai-send { font-size: 28px; padding: 16px 32px; }
+.ai-save { padding: 24px; font-size: 32px; }
+.ai-send:active, .ai-save:active, .ai-clear:active, .ai-sample:active { opacity: .8; }
+.ai-page .muted { background: #e3eaf4; color: #60748e; pointer-events: none; }
+.ai-footnote { margin: 26px 12px 0; color: #687992; font-size: 23px; line-height: 1.7; }

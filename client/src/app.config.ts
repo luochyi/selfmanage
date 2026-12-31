@@ -3,6 +3,7 @@ export default defineAppConfig({
   pages: [
     'pages/calendar/index',
     'pages/workout/index',
+    'pages/assistant/index',
     'pages/detail/index',
     'pages/profile/index',
     'pages/stats/index',

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { useDidHide, useDidShow } from '@tarojs/taro'
+import { useEffect, useRef, useState } from 'react'
+import Taro, { useDidHide, useDidShow } from '@tarojs/taro'
 import { activeUser } from './session'
 import { get, reason } from './request'
 
@@ -39,4 +39,28 @@ export function useTrainingData<T>(path: string) {
   useDidShow(() => setSignedIn(Boolean(activeUser())))
   useDidHide(() => setSignedIn(false))
   return { ...useQuery<T>(signedIn ? path : null), signedIn }
+}
+
+// 每次显示页面都向服务器重新核验。权限不写入本机缓存，切换账号后丢弃迟到的响应。
+export function useAssistantAccess() {
+  const revision = useRef(0)
+  const [state, setState] = useState<'pending' | 'enabled' | 'denied' | 'error'>('pending')
+  const refresh = async () => {
+    const ticket = ++revision.current
+    const token = Taro.getStorageSync<string>('token')
+    setState('pending')
+    if (!activeUser() || !token) return setState('denied')
+    try {
+      const { data } = await get<{ enabled: boolean }>('/assistant/access')
+      if (revision.current === ticket && token === Taro.getStorageSync('token')) {
+        setState(data.enabled === true ? 'enabled' : 'denied')
+      }
+    } catch {
+      if (revision.current === ticket) setState('error')
+    }
+  }
+  useDidShow(() => { void refresh() })
+  useDidHide(() => { revision.current++; setState('pending') })
+  useEffect(() => () => { revision.current++ }, [])
+  return { state, refresh }
 }

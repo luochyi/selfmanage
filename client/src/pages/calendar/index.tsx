@@ -5,7 +5,7 @@ import { Chevron } from '../../components/Icon'
 import { QueryState } from '../../components/QueryState'
 import { formatDate, formatMonth, shiftMonth } from '../../utils/dates'
 import { goToLogin } from '../../utils/session'
-import { useTrainingData } from '../../utils/useQuery'
+import { useAssistantAccess, useTrainingData } from '../../utils/useQuery'
 import './index.scss'
 
 interface CalendarWorkout {
@@ -21,6 +21,7 @@ export default function CalendarPage() {
   const [selectedDate, setSelectedDate] = useState('')
   const [today, setToday] = useState(() => formatDate(new Date()))
   const month = formatMonth(currentDate)
+  const assistant = useAssistantAccess()
   const { data, loading, error, retry, signedIn } = useTrainingData<CalendarWorkout[]>(
     '/workouts?month=' + month + '&view=calendar',
   )
@@ -126,6 +127,16 @@ export default function CalendarPage() {
           <View className='record-btn' onClick={() => openDay(chosen, true)}>
             <Text>{signedIn ? '＋ 记训练' : '去登录'}</Text>
           </View>
+        </View>
+      )}
+      {signedIn && assistant.state === 'enabled' && (
+        <View className='assistant-entry' onClick={() => Taro.navigateTo({ url: '/pages/assistant/index' })}>
+          <View className='entry-spark'><Text>✦</Text></View>
+          <View className='entry-main'>
+            <Text className='entry-title'>AI 记训练</Text>
+            <Text className='entry-subtitle'>用一句话记录今天的运动</Text>
+          </View>
+          <Chevron color='#3369b5' />
         </View>
       )}
     </View>
