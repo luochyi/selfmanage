@@ -1,237 +1,190 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { View, Text, Input } from '@tarojs/components'
 import Taro, { useRouter } from '@tarojs/taro'
-import { AtIcon } from 'taro-ui'
-import { get, post, put, del } from '../../utils/request'
+import { Chevron } from '../../components/Icon'
+import { QueryState } from '../../components/QueryState'
+import { post, put, del, notifyFailure } from '../../utils/request'
+import { useQuery } from '../../utils/useQuery'
+import { activeUser, goToLogin } from '../../utils/session'
+import { formatDate, localDay } from '../../utils/dates'
 import './index.scss'
 
 interface BodyPart {
   id: number
   name: string
-  color: string
 }
 
 interface Exercise {
   id: number
   name: string
-  body_part_id: number
 }
 
 interface WorkoutDetail {
   exercise_id: number
-  exercise_name?: string
-  weight: number
-  sets_count: number
-  reps: number
+  exercise_name: string
+  weight: string
+  sets_count: string
+  reps: string
+}
+
+interface SavedWorkout {
+  id: number
+  workout_date: string
+  bodyPart: BodyPart
+  note: string | null
+  details: Array<{
+    exercise: Exercise
+    weight: string | null
+    sets_count: number | null
+    reps: number | null
+  }>
+}
+
+function validateDetail(detail: WorkoutDetail) {
+  if (!detail.exercise_id) return '请选择训练动作'
+  if (detail.weight && !/^(?:\d{1,5}(?:\.\d?)?|\.\d)$/.test(detail.weight)) return '重量仅支持五位整数和一位小数'
+  if (!/^\d{0,4}$/.test(detail.sets_count) || !/^\d{0,4}$/.test(detail.reps)) return '组数和次数请填写 0 到 9999 的整数'
 }
 
 export default function WorkoutPage() {
-  const router = useRouter()
-  const workoutId = router.params.id
-  const [date, setDate] = useState(router.params.date || '')
-
-  const [bodyParts, setBodyParts] = useState<BodyPart[]>([])
-  const [exercises, setExercises] = useState<Exercise[]>([])
+  const { id, date: initialDate } = useRouter().params
+  const [owner] = useState(activeUser)
+  const isEdit = id !== undefined
+  const validId = Boolean(id && /^[1-9]\d{0,9}$/.test(id))
+  const [date, setDate] = useState(() => formatDate(localDay(initialDate)))
   const [selectedBodyPart, setSelectedBodyPart] = useState<BodyPart | null>(null)
   const [workoutDetails, setWorkoutDetails] = useState<WorkoutDetail[]>([])
   const [note, setNote] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [isEdit, setIsEdit] = useState(false)
-
-  // 自定义选择器状态
+  const [saving, setSaving] = useState(false)
+  const [loaded, setLoaded] = useState(!isEdit)
+  const busy = useRef(false)
   const [showBodyPartPicker, setShowBodyPartPicker] = useState(false)
   const [showExercisePicker, setShowExercisePicker] = useState(false)
   const [exercisePickerIndex, setExercisePickerIndex] = useState(-1)
+  const parts = useQuery<BodyPart[]>(owner ? '/body-parts' : null)
+  const record = useQuery<SavedWorkout>(owner && validId ? '/workouts/' + id : null)
+  const choices = useQuery<Exercise[]>(selectedBodyPart ? '/exercises?bodyPartId=' + selectedBodyPart.id : null)
+  const bodyParts = parts.data || []
+  const exercises = choices.data || []
 
-  // 获取部位列表
-  const fetchBodyParts = async () => {
-    try {
-      const res = await get<BodyPart[]>('/body-parts')
-      setBodyParts(res.data || [])
-    } catch (error) {
-      console.error('获取部位列表失败', error)
-    }
-  }
+  useEffect(() => {
+    if (!record.data) return
+    const workout = record.data
+    setDate(workout.workout_date.slice(0, 10))
+    setSelectedBodyPart(workout.bodyPart)
+    setWorkoutDetails(workout.details.map(d => ({
+      exercise_id: d.exercise.id,
+      exercise_name: d.exercise.name,
+      weight: String(d.weight ?? ''),
+      sets_count: String(d.sets_count ?? ''),
+      reps: String(d.reps ?? ''),
+    })))
+    setNote(workout.note || '')
+    setLoaded(true)
+  }, [record.data])
 
-  // 获取动作列表
-  const fetchExercises = async (bodyPartId: number) => {
-    try {
-      const res = await get<Exercise[]>(`/exercises?bodyPartId=${bodyPartId}`)
-      setExercises(res.data || [])
-    } catch (error) {
-      console.error('获取动作列表失败', error)
-    }
-  }
+  if (!owner) return <View className='query-state' onClick={goToLogin}>登录后记录训练</View>
+  if (isEdit && !validId) return <View className='query-state'>记录编号无效，请从日历重新进入</View>
+  if (parts.error || parts.loading) return <QueryState error={parts.error} retry={parts.retry} />
+  if (!loaded || record.error) return <QueryState error={record.error} retry={record.retry} />
 
-  // 获取训练详情（编辑模式）
-  const fetchWorkoutDetail = async () => {
-    if (!workoutId) return
-    
-    try {
-      setLoading(true)
-      const res = await get(`/workouts/${workoutId}`)
-      const workout = res.data
-      
-      // 如果没有从URL传date，则从接口数据中获取
-      if (!date && workout.workout_date) {
-        setDate(workout.workout_date.split('T')[0])
-      }
-      
-      setSelectedBodyPart(workout.bodyPart)
-      setWorkoutDetails(workout.details.map(d => ({
-        exercise_id: d.exercise_id,
-        exercise_name: d.exercise.name,
-        weight: Number(d.weight) || 0,
-        sets_count: Number(d.sets_count) || 0,
-        reps: Number(d.reps) || 0,
-      })))
-      setNote(workout.note || '')
-      setIsEdit(true)
-      
-      fetchExercises(workout.body_part_id)
-    } catch (error) {
-      console.error('获取训练详情失败', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // 选择部位
-  const handleBodyPartSelect = (part: BodyPart) => {
-    setSelectedBodyPart(part)
-    fetchExercises(part.id)
-    setWorkoutDetails([])
+  const handleBodyPartSelect = async (part: BodyPart) => {
     setShowBodyPartPicker(false)
+    if (selectedBodyPart?.id === part.id) return
+    if (workoutDetails.length) {
+      const answer = await Taro.showModal({ title: '更换训练部位', content: '更换后会清空当前的动作明细。确定更换吗？' })
+      if (!answer.confirm) return
+    }
+    setSelectedBodyPart(part)
+    setWorkoutDetails([])
   }
 
-  // 打开动作选择器
   const openExercisePicker = (index: number) => {
+    if (choices.error) return choices.retry()
+    if (choices.loading) return
+    if (!exercises.length) return Taro.showToast({ title: '此部位暂无动作，请更换部位', icon: 'none' })
     setExercisePickerIndex(index)
     setShowExercisePicker(true)
   }
 
-  // 选择动作
   const handleExerciseSelect = (exercise: Exercise) => {
-    if (exercisePickerIndex >= 0) {
-      setWorkoutDetails(prev => prev.map((d, i) =>
-        i === exercisePickerIndex
-          ? { ...d, exercise_id: exercise.id, exercise_name: exercise.name }
-          : d
-      ))
-    }
+    const fields = { exercise_id: exercise.id, exercise_name: exercise.name }
+    setWorkoutDetails(previous => exercisePickerIndex === -1
+      ? [...previous, { ...fields, weight: '', sets_count: '', reps: '' }]
+      : previous.map((value, i) => i === exercisePickerIndex ? { ...value, ...fields } : value))
     setShowExercisePicker(false)
-    setExercisePickerIndex(-1)
   }
 
-  // 添加动作
   const handleAddExercise = () => {
-    if (!selectedBodyPart) {
-      Taro.showToast({ title: '请先选择部位', icon: 'none' })
-      return
-    }
-    
-    setWorkoutDetails([
-      ...workoutDetails,
-      {
-        exercise_id: exercises.length > 0 ? exercises[0].id : 0,
-        exercise_name: exercises.length > 0 ? exercises[0].name : '',
-        weight: 0,
-        sets_count: 0,
-        reps: 0,
-      },
-    ])
+    if (!selectedBodyPart) return setShowBodyPartPicker(true)
+    if (workoutDetails.length >= 100) return Taro.showToast({ title: '每次最多 100 条动作', icon: 'none' })
+    openExercisePicker(-1)
   }
 
-  // 删除动作
   const handleRemoveExercise = (index: number) => {
-    const newDetails = [...workoutDetails]
-    newDetails.splice(index, 1)
-    setWorkoutDetails(newDetails)
+    setWorkoutDetails(previous => previous.filter((_, i) => i !== index))
   }
 
-  // 更新动作详情
-  const handleDetailChange = (index: number, field: string, value: any) => {
-    const newDetails = [...workoutDetails]
-    newDetails[index] = { ...newDetails[index], [field]: value }
-    setWorkoutDetails(newDetails)
+  // 输入时保留小数点等中间状态，仅在提交时校验并转为数值。
+  const handleDetailChange = (index: number, field: 'weight' | 'sets_count' | 'reps', value: string) => {
+    setWorkoutDetails(previous => previous.map((item, i) => i === index ? { ...item, [field]: value } : item))
   }
 
-
-
-  // 保存训练记录
-  const handleSave = async () => {
-    if (!selectedBodyPart) {
-      Taro.showToast({ title: '请选择训练部位', icon: 'none' })
-      return
-    }
-    
-    if (workoutDetails.length === 0) {
-      Taro.showToast({ title: '请添加至少一个动作', icon: 'none' })
-      return
-    }
-
+  const submit = async (remove: boolean) => {
+    if (busy.current) return
+    if (owner.id !== activeUser()?.id) return goToLogin()
+    busy.current = true
+    let complete = false
     try {
-      setLoading(true)
-      
-      // DATE 字段只需要年月日，避免 UTC 时区导致日历匹配不到记录
-      const workoutDate = date.slice(0, 10)
-      
-      const data = {
-        workout_date: workoutDate,
-        body_part_id: selectedBodyPart.id,
-        note,
-        details: workoutDetails.map((d, index) => ({
-          exercise_id: d.exercise_id,
-          weight: Number(d.weight) || 0,
-          sets_count: Number(d.sets_count) || 0,
-          reps: Number(d.reps) || 0,
-          sort_order: index,
-        })),
-      }
-
-      if (isEdit && workoutId) {
-        await put(`/workouts/${workoutId}`, data)
+      if (remove) {
+        if (!validId) return
+        const answer = await Taro.showModal({
+          title: '删除这次训练？',
+          content: '删除后无法恢复这次训练的动作和备注。',
+          confirmText: '删除',
+          confirmColor: '#c13535',
+        })
+        if (!answer.confirm) return
+        setSaving(true)
+        await del('/workouts/' + id)
       } else {
-        await post('/workouts', data)
+        if (!selectedBodyPart) throw new Error('请选择训练部位')
+        if (!workoutDetails.length) throw new Error('请添加至少一个动作')
+        for (const item of workoutDetails) {
+          const problem = validateDetail(item)
+          if (problem) throw new Error(problem)
+        }
+        const data = {
+          workout_date: date,
+          body_part_id: selectedBodyPart.id,
+          note,
+          details: workoutDetails.map((item, sort_order) => ({
+            exercise_id: item.exercise_id,
+            weight: Number(item.weight),
+            sets_count: Number(item.sets_count),
+            reps: Number(item.reps),
+            sort_order,
+          })),
+        }
+        setSaving(true)
+        if (isEdit) await put('/workouts/' + id, data)
+        else await post('/workouts', data)
       }
-
-      Taro.showToast({ title: '保存成功', icon: 'success' })
-      
-      setTimeout(() => {
-        Taro.navigateBack()
-      }, 1500)
+      complete = true
+      await Taro.navigateBack().catch(() => Taro.switchTab({ url: '/pages/calendar/index' }))
+      Taro.showToast({ title: remove ? '删除成功' : '保存成功', icon: 'success' })
     } catch (error) {
-      console.error('保存失败', error)
+      notifyFailure(error)
     } finally {
-      setLoading(false)
+      if (!complete) {
+        busy.current = false
+        setSaving(false)
+      }
     }
   }
-
-  // 删除训练记录
-  const handleDelete = async () => {
-    if (!workoutId) return
-    
-    try {
-      await del(`/workouts/${workoutId}`)
-      Taro.showToast({ title: '删除成功', icon: 'success' })
-      
-      setTimeout(() => {
-        Taro.navigateBack()
-      }, 1500)
-    } catch (error) {
-      console.error('删除失败', error)
-    }
-  }
-
-  useEffect(() => {
-    fetchBodyParts()
-    if (workoutId) {
-      fetchWorkoutDetail()
-    }
-  }, [])
 
   return (
-    <View className="workout-page">
+    <View className={'workout-page' + (saving ? ' is-saving' : '')}>
       {/* 头部信息 */}
       <View className="header">
         <Text className="date-text">{date}</Text>
@@ -243,7 +196,7 @@ export default function WorkoutPage() {
         <Text className="section-title">训练部位</Text>
         <View className="picker-btn" onClick={() => setShowBodyPartPicker(true)}>
           <Text>{selectedBodyPart ? selectedBodyPart.name : '请选择部位'}</Text>
-          <AtIcon value='chevron-right' size='20' color='#999' />
+          <Chevron />
         </View>
       </View>
 
@@ -252,16 +205,17 @@ export default function WorkoutPage() {
         <View className="section-header">
           <Text className="section-title">训练动作</Text>
           <View className="add-btn" onClick={handleAddExercise}>
-            <Text>+ 添加动作</Text>
+            <Text>{choices.loading ? '加载中…' : '+ 添加动作'}</Text>
           </View>
         </View>
 
+        {choices.error && <QueryState error={choices.error} retry={choices.retry} />}
         {workoutDetails.map((detail, index) => (
           <View key={index} className="exercise-card">
             <View className="exercise-header">
               <View className="exercise-name" onClick={() => openExercisePicker(index)}>
                 <Text>{detail.exercise_name || '选择动作'}</Text>
-                <AtIcon value='chevron-right' size='20' color='#999' />
+                <Chevron />
               </View>
               <View className="delete-btn" onClick={() => handleRemoveExercise(index)}>
                 <Text>×</Text>
@@ -273,27 +227,30 @@ export default function WorkoutPage() {
                 <Text className="field-label">重量(kg)</Text>
                 <Input
                   type="digit"
-                  value={detail.weight ? String(detail.weight) : ''}
+                  value={detail.weight}
+                  maxlength={7}
                   placeholder="0"
-                  onInput={(e) => handleDetailChange(index, 'weight', parseFloat(e.detail.value) || 0)}
+                  onInput={(e) => handleDetailChange(index, 'weight', e.detail.value)}
                 />
               </View>
               <View className="field">
                 <Text className="field-label">组数</Text>
                 <Input
                   type="number"
-                  value={detail.sets_count ? String(detail.sets_count) : ''}
+                  value={detail.sets_count}
+                  maxlength={4}
                   placeholder="0"
-                  onInput={(e) => handleDetailChange(index, 'sets_count', parseInt(e.detail.value) || 0)}
+                  onInput={(e) => handleDetailChange(index, 'sets_count', e.detail.value)}
                 />
               </View>
               <View className="field">
                 <Text className="field-label">次数</Text>
                 <Input
                   type="number"
-                  value={detail.reps ? String(detail.reps) : ''}
+                  value={detail.reps}
+                  maxlength={4}
                   placeholder="0"
-                  onInput={(e) => handleDetailChange(index, 'reps', parseInt(e.detail.value) || 0)}
+                  onInput={(e) => handleDetailChange(index, 'reps', e.detail.value)}
                 />
               </View>
             </View>
@@ -306,7 +263,8 @@ export default function WorkoutPage() {
         <Text className="section-title">备注</Text>
         <Input
           className="note-input"
-          placeholder="添加备注..."
+          placeholder="添加备注…"
+          maxlength={2000}
           value={note}
           onInput={(e) => setNote(e.detail.value)}
         />
@@ -315,12 +273,12 @@ export default function WorkoutPage() {
       {/* 操作按钮 */}
       <View className="actions">
         {isEdit && (
-          <View className="delete-action" onClick={handleDelete}>
+          <View className="delete-action" onClick={() => submit(true)}>
             <Text>删除记录</Text>
           </View>
         )}
-        <View className="save-btn" onClick={handleSave}>
-          <Text>保存</Text>
+        <View className="save-btn" onClick={() => submit(false)}>
+          <Text>{saving ? '处理中…' : '保存'}</Text>
         </View>
       </View>
 

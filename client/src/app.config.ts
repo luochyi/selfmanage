@@ -1,4 +1,5 @@
 export default defineAppConfig({
+  lazyCodeLoading: 'requiredComponents',
   pages: [
     'pages/calendar/index',
     'pages/workout/index',
@@ -15,9 +16,9 @@ export default defineAppConfig({
   },
   tabBar: {
     custom: true,
-    color: '#999',
+    color: '#68778b',
     selectedColor: '#4A90E2',
-    backgroundColor: '#fff',
+    backgroundColor: '#ffffff',
     list: [
       {
         pagePath: 'pages/calendar/index',

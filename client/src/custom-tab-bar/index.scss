@@ -4,6 +4,7 @@
   bottom: 0;
   left: 0;
   right: 0;
+  box-sizing: content-box;
   height: 100px;
   background: #fff;
   border-top: 1px solid #f0f0f0;
@@ -12,18 +13,26 @@
 
 .tab-item {
   flex: 1;
+  flex-direction: column;
+  gap: 6px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
+.tab-icon {
+  width: 42px;
+  height: 42px;
+}
+
 .tab-text {
-  font-size: 32px;
-  color: #999;
+  font-size: 22px;
+  line-height: 28px;
+  color: #68778b;
   font-weight: 400;
 }
 
 .tab-item.active .tab-text {
-  color: #4A90E2;
+  color: #2165bc;
   font-weight: 600;
 }

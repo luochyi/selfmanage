@@ -1,176 +1,107 @@
-import { useState, useEffect } from 'react'
+import { useRef, useState } from 'react'
 import { View, Text, Image } from '@tarojs/components'
 import Taro, { useDidShow } from '@tarojs/taro'
-import { AtIcon } from 'taro-ui'
-import { get } from '../../utils/request'
+import { Chevron } from '../../components/Icon'
+import { post, notifyFailure } from '../../utils/request'
+import { activeUser, avatarFor, clearSession, saveSession, UserInfo } from '../../utils/session'
 import './index.scss'
 
-interface UserInfo {
-  id: number
-  nickname: string
-  avatar_url: string
+interface Login {
+  token: string
+  user: UserInfo
 }
 
 export default function ProfilePage() {
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
-  const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const [user, setUser] = useState<UserInfo | null>(null)
+  const [avatar, setAvatar] = useState('')
+  const [loading, setLoading] = useState(false)
+  const busy = useRef(false)
+  const version = Taro.getAccountInfoSync?.().miniProgram?.version
 
-  // 检查登录状态
-  useEffect(() => {
-    const token = Taro.getStorageSync('token')
-    const user = Taro.getStorageSync('user')
-    
-    if (token && user) {
-      setIsLoggedIn(true)
-      setUserInfo(user)
-    }
-  }, [])
+  const showUser = (current: UserInfo | null) => {
+    setUser(current)
+    setAvatar(current ? avatarFor(current) : '')
+  }
 
   useDidShow(() => {
-    // 每次页面显示时刷新用户信息（从设置页返回后更新）
-    const token = Taro.getStorageSync('token')
-    const user = Taro.getStorageSync('user')
-    if (token && user) {
-      setIsLoggedIn(true)
-      setUserInfo(user)
-    } else {
-      setIsLoggedIn(false)
-      setUserInfo(null)
-    }
-    try {
-      const page: any = Taro.getCurrentInstance().page
-      const tabBar = Taro.getTabBar(page)
-      if (tabBar) {
-        tabBar.setSelected(1)
-      }
-    } catch (e) {}
+    showUser(activeUser())
+    const page = Taro.getCurrentInstance().page
+    Taro.getTabBar<{ setSelected: (index: number) => void }>(page)?.setSelected?.(1)
   })
 
-  // 微信登录
   const handleLogin = async () => {
+    if (busy.current) return
+    busy.current = true
+    setLoading(true)
     try {
-      const loginRes = await Taro.login()
-      
-      if (loginRes.code) {
-        const res = await get('/auth/wx-login', { code: loginRes.code })
-        const { token, user } = res.data
-        
-        Taro.setStorageSync('token', token)
-        Taro.setStorageSync('user', user)
-        
-        setIsLoggedIn(true)
-        setUserInfo(user)
-        
-        Taro.showToast({ title: '登录成功', icon: 'success' })
-      }
+      const { code } = await Taro.login({ timeout: 10000 }).catch(() => {
+        throw new Error('微信登录暂时不可用，请稍后重试')
+      })
+      if (!code) throw new Error('未获取到微信临时凭证，请重新登录')
+      const { data } = await post<Login>('/auth/wx-login', { code })
+      saveSession(data.token, data.user)
+      showUser(data.user)
+      Taro.showToast({ title: '登录成功', icon: 'success' })
     } catch (error) {
-      console.error('登录失败', error)
-      Taro.showToast({ title: '登录失败', icon: 'none' })
+      notifyFailure(error)
+    } finally {
+      busy.current = false
+      setLoading(false)
     }
   }
 
-  // 开发环境模拟登录
-  const handleDevLogin = async () => {
-    try {
-      const res = await get('/auth/dev-login')
-      const { token, user } = res.data
-      
-      Taro.setStorageSync('token', token)
-      Taro.setStorageSync('user', user)
-      
-      setIsLoggedIn(true)
-      setUserInfo(user)
-      
-      Taro.showToast({ title: '开发登录成功', icon: 'success' })
-    } catch (error) {
-      console.error('开发登录失败', error)
-      Taro.showToast({ title: '开发登录失败', icon: 'none' })
-    }
-  }
-
-  // 退出登录
-  const handleLogout = () => {
-    Taro.removeStorageSync('token')
-    Taro.removeStorageSync('user')
-    
-    setIsLoggedIn(false)
-    setUserInfo(null)
-    
+  const handleLogout = async () => {
+    const result = await Taro.showModal({ title: '退出登录', content: '下次使用微信登录后可继续查看训练记录。' })
+    if (!result.confirm) return
+    clearSession()
+    showUser(null)
     Taro.showToast({ title: '已退出登录', icon: 'success' })
   }
 
-  // 查看训练统计
-  const handleViewStats = () => {
-    Taro.navigateTo({ url: '/pages/stats/index' })
-  }
-
-  // 进入设置页面
-  const handleGoSettings = () => {
-    Taro.navigateTo({ url: '/pages/settings/index' })
-  }
-
+  const settings = () => Taro.navigateTo({ url: '/pages/settings/index' })
   return (
-    <View className="profile-page">
-      {/* 用户信息卡片 */}
-      <View className="user-card">
-        {isLoggedIn && userInfo ? (
-          <View className="user-info" onClick={handleGoSettings}>
-            <Image
-              className="avatar"
-              src={userInfo.avatar_url || 'https://via.placeholder.com/120'}
-            />
-            <View className="info-text">
-              <Text className="nickname">{userInfo.nickname}</Text>
-              <Text className="user-id">ID: {userInfo.id}</Text>
+    <View className='profile-page'>
+      <View className='user-card'>
+        {user ? (
+          <View className='user-info' onClick={settings}>
+            {avatar ? <Image className='avatar' src={avatar} mode='aspectFill' onError={() => setAvatar('')} />
+              : <View className='avatar avatar-default'>{Array.from(user.nickname || '健')[0]}</View>}
+            <View className='info-text'>
+              <Text className='nickname'>{user.nickname || '健身用户'}</Text>
+              <Text className='user-id'>编辑个人资料</Text>
             </View>
+            <Chevron color='#fff' />
           </View>
         ) : (
-          <View className="login-prompt">
-            <Text className="login-text">登录后同步训练数据</Text>
-            {/* <View className="dev-login-btn" onClick={handleDevLogin}>
-              <Text>开发测试登录</Text>
-            </View> */}
-            <View className="login-btn" onClick={handleLogin}>
-              <Text>微信登录</Text>
+          <View className='login-prompt'>
+            <Text className='login-text'>使用微信登录，同步你的训练记录</Text>
+            <View className='login-btn' onClick={handleLogin}>
+              <Text>{loading ? '登录中…' : '微信登录'}</Text>
             </View>
           </View>
         )}
       </View>
 
-      {/* 功能菜单 */}
-      <View className="menu-section">
-        <View className="menu-item" onClick={handleViewStats}>
-          <Text className="menu-text">训练统计</Text>
-          <AtIcon value='chevron-right' size='20' color='#999' />
-        </View>
-        <View className="menu-item" onClick={handleGoSettings}>
-          <Text className="menu-text">设置</Text>
-          <AtIcon value='chevron-right' size='20' color='#999' />
-        </View>
-        {/* <View className="menu-item">
-          <AtIcon value='settings' size='24' color='#4A90E2' />
-          <Text className="menu-text">设置</Text>
-          <AtIcon value='chevron-right' size='20' color='#999' />
-        </View>
-        <View className="menu-item">
-          <AtIcon value='help' size='24' color='#4A90E2' />
-          <Text className="menu-text">帮助与反馈</Text>
-          <AtIcon value='chevron-right' size='20' color='#999' />
-        </View> */}
-      </View>
-
-      {/* 退出登录 */}
-      {isLoggedIn && (
-        <View className="logout-section">
-          <View className="logout-btn" onClick={handleLogout}>
-            <Text>退出登录</Text>
+      {user && (
+        <View>
+          <View className='menu-section'>
+            <View className='menu-item' onClick={() => Taro.navigateTo({ url: '/pages/stats/index' })}>
+              <Text className='menu-text'>训练统计</Text>
+              <Chevron />
+            </View>
+            <View className='menu-item' onClick={settings}>
+              <Text className='menu-text'>个人设置</Text>
+              <Chevron />
+            </View>
+          </View>
+          <View className='logout-section'>
+            <View className='logout-btn' onClick={handleLogout}><Text>退出登录</Text></View>
           </View>
         </View>
       )}
 
-      {/* 版本信息 */}
-      <View className="version-info">
-        <Text>健身记录 v1.0.0</Text>
+      <View className='version-info'>
+        <Text>健身记录{version ? ' v' + version : ''}</Text>
       </View>
     </View>
   )

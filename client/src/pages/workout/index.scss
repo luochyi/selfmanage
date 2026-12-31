@@ -1,6 +1,6 @@
 .workout-page {
   padding: 20px;
-  background: #f5f5f5;
+  background: #f4f6fa;
   min-height: 100vh;
 }
 
@@ -51,7 +51,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #f5f5f5;
+  background: #f4f6fa;
   padding: 20px;
   border-radius: 12px;
   margin-top: 16px;
@@ -115,6 +115,7 @@
 }
 
 .field {
+  min-width: 0;
   flex: 1;
   background: #fff;
   border-radius: 8px;
@@ -129,6 +130,7 @@
 }
 
 .field input {
+  height: 56px;
   width: 100%;
   font-size: 28px;
   font-weight: 500;
@@ -136,7 +138,8 @@
 }
 
 .note-input {
-  background: #f5f5f5;
+  height: 86px;
+  background: #f4f6fa;
   padding: 20px;
   border-radius: 12px;
   margin-top: 16px;
@@ -230,5 +233,8 @@
 }
 
 .modal-item:active {
-  background: #f5f5f5;
+  background: #f4f6fa;
 }
+
+.workout-page { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+.is-saving { pointer-events: none; opacity: 0.7; }

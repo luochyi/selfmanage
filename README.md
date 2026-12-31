@@ -12,12 +12,12 @@
 ## 技术栈
 
 ### 前端
-- Taro 3 + React + TypeScript
-- TDesign 小程序组件库
+- Taro 4 + React 18 + TypeScript
+- 微信小程序按需注入组件
 - SCSS 样式
 
 ### 后端
-- NestJS + TypeORM
+- NestJS 12 + TypeORM
 - MySQL 8.4（新环境）
 - JWT 认证
 - Docker 容器化
@@ -25,12 +25,12 @@
 ## 项目结构
 
 ```
-fitness-tracker/
+selfmanage/
 ├── client/                    # Taro 小程序前端
 │   ├── src/
 │   │   ├── pages/            # 页面组件
-│   │   ├── utils/            # 工具函数
-│   │   └── services/         # API 请求
+│   │   ├── components/       # 公共组件
+│   │   └── utils/            # 请求、会话、数据加载和日期处理
 │   ├── config/               # Taro 配置
 │   └── package.json
 │
@@ -44,7 +44,6 @@ fitness-tracker/
 │   │   │   ├── exercise/     # 动作模块
 │   │   │   └── body-part/    # 部位模块
 │   │   └── guards/           # 认证守卫
-│   ├── config/               # 配置文件
 │   └── package.json
 │
 ├── docker-compose.yml        # Docker 编排
@@ -57,8 +56,8 @@ fitness-tracker/
 ### 1. 环境准备
 
 确保已安装：
-- Node.js 22.13+，建议使用 Node.js 24
-- npm 或 yarn
+- Node.js 22.15+，建议使用 Node.js 24
+- npm，请保留各目录的锁文件
 - Docker 和 Docker Compose（可选）
 - 微信开发者工具
 
@@ -77,8 +76,8 @@ docker compose cp mysql:/var/lib/mysql/public_key.pem server/mysql-public.pem
 ```bash
 cd server
 
-# 安装依赖
-npm install
+# 使用锁文件安装后端依赖
+npm ci --ignore-scripts
 
 # 首次使用时创建本机配置，已有文件请保留
 cp -n .env.example .env
@@ -94,19 +93,26 @@ npm run start:dev
 ```bash
 cd client
 
-# 安装依赖
-npm install
+# 使用锁文件安装依赖并检查类型
+npm ci --ignore-scripts
+npm run typecheck
 
-# 启动微信小程序开发
+# 调试本机服务
 npm run dev:weapp
 ```
 
 ### 5. 微信开发者工具
 
-1. 打开微信开发者工具
-2. 导入项目，选择 `client/dist` 目录
-3. 配置 AppID（可在微信公众平台申请）
-4. 开始开发调试
+1. 本地调试时，在微信开发者工具中导入 `client/dist`。开发构建请求本机服务，开发登录接口不会在客户端自动调用。
+2. 准备发布时，停止开发监听，在 `client` 目录执行 `npm run typecheck && npm run build:weapp`。核对 [API 地址](client/src/config/index.ts) 与公众平台的 request 合法域名，正式包只访问 HTTPS。
+3. 用对应小程序的 AppID 导入构建目录，开启域名校验和代码压缩，关闭源码映射上传。工具生成的本机配置由开发者管理，重新构建后需核对。不要将仓库根目录或服务端文件打入小程序。
+4. 复测微信登录、日历、训练编辑、统计和个人资料。先检查「代码质量」，再上传、核对体验版、提交审核并在通过后发布。上传前留意是否会覆盖已有体验版。
+
+头像由微信选择器提供，选中的图片只保存在当前设备。昵称更新会同步到后端。切换账号或签名密钥失效后请重新登录。
+
+### 6. 依赖检查
+
+分别在 `client` 和 `server` 下执行 `npm audit --omit=dev` 检查生产依赖，用 `npm audit` 检查完整开发依赖。Taro 脚手架的模板下载、解压与 H5 压缩依赖需要单独跟踪。请使用锁定版本构建当前仓库，避免从不可信来源拉取或解压模板。不要在生产服务器安装前端开发工具。
 
 ## 环境变量配置
 
@@ -127,6 +133,8 @@ npm run dev:weapp
 - `GET /api/workouts?month=2026-06` - 获取月度训练数据
 - `GET /api/workouts?month=2026-06&view=calendar` - 获取日历摘要
 - `GET /api/workouts?month=2026-06&date=2026-06-01` - 获取指定日期的明细
+- `GET /api/workouts/stats/weekly?date=2026-06-01` - 获取所在周统计
+- `GET /api/workouts/stats/monthly?month=2026-06` - 获取所在月统计
 - `GET /api/workouts/:id` - 获取训练详情
 - `POST /api/workouts` - 创建训练记录
 - `PUT /api/workouts/:id` - 更新训练记录

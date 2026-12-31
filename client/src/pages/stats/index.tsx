@@ -1,271 +1,145 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { View, Text } from '@tarojs/components'
-import Taro from '@tarojs/taro'
-import { AtIcon } from 'taro-ui'
-import { get } from '../../utils/request'
+import Taro, { useRouter } from '@tarojs/taro'
+import { Chevron } from '../../components/Icon'
+import { QueryState } from '../../components/QueryState'
+import { formatDate, formatMonth, localDay, shiftDay, shiftMonth } from '../../utils/dates'
+import { goToLogin } from '../../utils/session'
+import { useTrainingData } from '../../utils/useQuery'
 import './index.scss'
 
-interface BodyPartStat {
-  name: string
-  color: string
-  count: number
-}
-
-interface DailyWorkout {
-  date: string
-  count: number
-  parts: string[]
-}
-
-interface WeeklyStats {
-  weekStart: string
-  weekEnd: string
+interface Overview {
   totalWorkouts: number
   trainingDays: number
   totalSets: number
-  bodyPartStats: BodyPartStat[]
-  dailyWorkouts: DailyWorkout[]
+  bodyPartStats: Array<{ name: string, color: string, count: number }>
 }
 
-interface MonthlyStats {
-  month: string
-  totalWorkouts: number
-  trainingDays: number
-  totalSets: number
-  bodyPartStats: BodyPartStat[]
-  weeklyStats: { week: string; count: number }[]
+interface WeeklyStats extends Overview {
+  dailyWorkouts: Array<{ date: string, count: number }>
+}
+
+interface MonthlyStats extends Overview {
+  weeklyStats: Array<{ week: string, count: number }>
 }
 
 const weekDayNames = ['一', '二', '三', '四', '五', '六', '日']
 
-export default function StatsPage() {
-  const [activeTab, setActiveTab] = useState<'week' | 'month'>('week')
-  const [weeklyData, setWeeklyData] = useState<WeeklyStats | null>(null)
-  const [monthlyData, setMonthlyData] = useState<MonthlyStats | null>(null)
-  const [currentDate, setCurrentDate] = useState(new Date())
-  const [loading, setLoading] = useState(false)
-
-  const formatDate = (d: Date) => {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+function Report({ data }: { data: WeeklyStats | MonthlyStats }) {
+  const weekly = 'dailyWorkouts' in data
+  if (!data.totalWorkouts) {
+    return (
+      <View className='empty-state'>
+        <Text className='empty-title'>{weekly ? '这一周' : '这个月'}还没有训练记录</Text>
+        <Text className='empty-text'>在日历中选好日期，记下训练后就能看到统计。</Text>
+        <View className='calendar-link' onClick={() => Taro.switchTab({ url: '/pages/calendar/index' })}>
+          去日历
+        </View>
+      </View>
+    )
   }
 
-  const formatMonth = (d: Date) => {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-  }
-
-  const fetchWeeklyStats = async (date?: Date) => {
-    const target = date || currentDate
-    try {
-      setLoading(true)
-      const res = await get<WeeklyStats>(`/workouts/stats/weekly?date=${formatDate(target)}`)
-      setWeeklyData(res.data)
-    } catch (error) {
-      console.error('获取周统计失败', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const fetchMonthlyStats = async (date?: Date) => {
-    const target = date || currentDate
-    try {
-      setLoading(true)
-      const res = await get<MonthlyStats>(`/workouts/stats/monthly?month=${formatMonth(target)}`)
-      setMonthlyData(res.data)
-    } catch (error) {
-      console.error('获取月统计失败', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const switchTab = (tab: 'week' | 'month') => {
-    setActiveTab(tab)
-    if (tab === 'week' && !weeklyData) fetchWeeklyStats()
-    if (tab === 'month' && !monthlyData) fetchMonthlyStats()
-  }
-
-  const changeDate = (delta: number) => {
-    const newDate = new Date(currentDate)
-    if (activeTab === 'week') {
-      newDate.setDate(newDate.getDate() + delta * 7)
-    } else {
-      newDate.setMonth(newDate.getMonth() + delta)
-    }
-    setCurrentDate(newDate)
-    if (activeTab === 'week') fetchWeeklyStats(newDate)
-    else fetchMonthlyStats(newDate)
-  }
-
-  const loadData = () => {
-    if (activeTab === 'week') fetchWeeklyStats()
-    else fetchMonthlyStats()
-  }
-
-  // 首次加载
-  useEffect(() => {
-    fetchWeeklyStats()
-  }, [])
-
-  const weekMaxCount = weeklyData ? Math.max(...weeklyData.dailyWorkouts.map(d => d.count), 1) : 1
-  const monthMaxCount = monthlyData ? Math.max(...monthlyData.weeklyStats.map(w => w.count), 1) : 1
+  const bars = weekly
+    ? data.dailyWorkouts.map((day, i) => ({ label: weekDayNames[i], count: day.count }))
+    : data.weeklyStats.map(week => ({ label: week.week, count: week.count }))
+  const maximum = Math.max(...bars.map(bar => bar.count), 1)
 
   return (
-    <View className="stats-page">
-      {/* 选项卡 */}
-      <View className="tab-bar">
-        <View className={`tab ${activeTab === 'week' ? 'active' : ''}`} onClick={() => switchTab('week')}>
-          <Text>按周</Text>
+    <View className='stats-content'>
+      <View className='overview-card'>
+        <View className='stat-item'>
+          <Text className='stat-num'>{data.totalWorkouts}</Text>
+          <Text className='stat-label'>训练次数</Text>
         </View>
-        <View className={`tab ${activeTab === 'month' ? 'active' : ''}`} onClick={() => switchTab('month')}>
-          <Text>按月</Text>
+        <View className='stat-divider' />
+        <View className='stat-item'>
+          <Text className='stat-num'>{data.trainingDays}</Text>
+          <Text className='stat-label'>训练天数</Text>
+        </View>
+        <View className='stat-divider' />
+        <View className='stat-item'>
+          <Text className='stat-num'>{data.totalSets}</Text>
+          <Text className='stat-label'>总组数</Text>
         </View>
       </View>
 
-      {/* 日期切换 */}
-      <View className="date-nav">
-        <View className="nav-btn" onClick={() => changeDate(-1)}>
-          <AtIcon value='chevron-left' size='24' color='#333' />
+      <View className='chart-card'>
+        <Text className='card-title'>{weekly ? '每日训练次数' : '每七天训练次数'}</Text>
+        <View className='bar-chart'>
+          {bars.map(({ label, count }) => (
+            <View key={label} className='bar-col'>
+              <View className='bar-wrapper'>
+                {count > 0 && <Text className='bar-value'>{count}</Text>}
+                <View className='bar' style={{
+                  height: count > 0 ? Math.max((count / maximum) * 190, 24) + 'rpx' : '6rpx',
+                  background: count > 0 ? '#357fd5' : '#e8edf3',
+                }} />
+              </View>
+              <Text className={weekly ? 'bar-label' : 'bar-label-small'}>{label}</Text>
+            </View>
+          ))}
         </View>
-        <Text className="date-text">
-          {activeTab === 'week'
-            ? `${weeklyData?.weekStart || ''} ~ ${weeklyData?.weekEnd || ''}`
-            : `${currentDate.getFullYear()}年${currentDate.getMonth() + 1}月`
-          }
+      </View>
+
+      {data.bodyPartStats.length > 0 && (
+        <View className='chart-card'>
+          <Text className='card-title'>肌群分布</Text>
+          <View className='body-part-list'>
+            {data.bodyPartStats.map(part => (
+              <View key={part.name} className='body-part-item'>
+                <View className='bp-left'>
+                  <View className='bp-dot' style={{ background: part.color }} />
+                  <Text className='bp-name'>{part.name}</Text>
+                </View>
+                <Text className='bp-count'>{part.count}次</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+    </View>
+  )
+}
+
+export default function StatsPage() {
+  const { month } = useRouter().params
+  const [activeTab, setActiveTab] = useState<'week' | 'month'>(month ? 'month' : 'week')
+  const [currentDate, setCurrentDate] = useState(() => month ? localDay(month + '-01') : new Date())
+  const weekly = activeTab === 'week'
+  const { data, loading, error, retry, signedIn } = useTrainingData<WeeklyStats | MonthlyStats>(
+    weekly
+      ? '/workouts/stats/weekly?date=' + formatDate(currentDate)
+      : '/workouts/stats/monthly?month=' + formatMonth(currentDate),
+  )
+  const monday = shiftDay(currentDate, -((currentDate.getDay() + 6) % 7))
+  const changeDate = (delta: number) => {
+    setCurrentDate(previous => weekly ? shiftDay(previous, delta * 7) : shiftMonth(previous, delta))
+  }
+
+  return (
+    <View className='stats-page'>
+      <View className='tab-bar'>
+        <View className={weekly ? 'tab active' : 'tab'} onClick={() => setActiveTab('week')}>按周</View>
+        <View className={weekly ? 'tab' : 'tab active'} onClick={() => setActiveTab('month')}>按月</View>
+      </View>
+      <View className='date-nav'>
+        <View className='nav-btn' onClick={() => changeDate(-1)}>
+          <Chevron direction='left' color='#273b55' />
+        </View>
+        <Text className='date-text'>
+          {weekly ? formatDate(monday) + ' ~ ' + formatDate(shiftDay(monday, 6))
+            : currentDate.getFullYear() + '年' + (currentDate.getMonth() + 1) + '月'}
         </Text>
-        <View className="nav-btn" onClick={() => changeDate(1)}>
-          <AtIcon value='chevron-right' size='24' color='#333' />
+        <View className='nav-btn' onClick={() => changeDate(1)}>
+          <Chevron color='#273b55' />
         </View>
       </View>
-
-      {loading ? (
-        <View className="loading">
-          <Text>加载中...</Text>
-        </View>
-      ) : activeTab === 'week' && weeklyData ? (
-        <View className="stats-content">
-          {/* 概览卡片 */}
-          <View className="overview-card">
-            <View className="stat-item">
-              <Text className="stat-num">{weeklyData.totalWorkouts}</Text>
-              <Text className="stat-label">训练次数</Text>
-            </View>
-            <View className="stat-divider" />
-            <View className="stat-item">
-              <Text className="stat-num">{weeklyData.trainingDays}</Text>
-              <Text className="stat-label">训练天数</Text>
-            </View>
-            <View className="stat-divider" />
-            <View className="stat-item">
-              <Text className="stat-num">{weeklyData.totalSets}</Text>
-              <Text className="stat-label">总组数</Text>
-            </View>
-          </View>
-
-          {/* 每日训练柱状图 */}
-          <View className="chart-card">
-            <Text className="card-title">每日训练</Text>
-            <View className="bar-chart">
-              {weeklyData.dailyWorkouts.map((d, i) => (
-                <View key={i} className="bar-col">
-                  <View className="bar-wrapper">
-                    {d.count > 0 && <Text className="bar-value">{d.count}</Text>}
-                    <View
-                      className="bar"
-                      style={{
-                        height: d.count > 0 ? `${Math.max((d.count / weekMaxCount) * 130, 30)}px` : '30px',
-                        background: d.count > 0 ? '#4A90E2' : '#E8EDF3',
-                      }}
-                    />
-                  </View>
-                  <Text className="bar-label">{weekDayNames[i]}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* 肌群分布 */}
-          {weeklyData.bodyPartStats.length > 0 && (
-            <View className="chart-card">
-              <Text className="card-title">肌群分布</Text>
-              <View className="body-part-list">
-                {weeklyData.bodyPartStats.map((bp, i) => (
-                  <View key={i} className="body-part-item">
-                    <View className="bp-left">
-                      <View className="bp-dot" style={{ background: bp.color }} />
-                      <Text className="bp-name">{bp.name}</Text>
-                    </View>
-                    <Text className="bp-count">{bp.count}次</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-        </View>
-      ) : activeTab === 'month' && monthlyData ? (
-        <View className="stats-content">
-          {/* 概览卡片 */}
-          <View className="overview-card">
-            <View className="stat-item">
-              <Text className="stat-num">{monthlyData.totalWorkouts}</Text>
-              <Text className="stat-label">训练次数</Text>
-            </View>
-            <View className="stat-divider" />
-            <View className="stat-item">
-              <Text className="stat-num">{monthlyData.trainingDays}</Text>
-              <Text className="stat-label">训练天数</Text>
-            </View>
-            <View className="stat-divider" />
-            <View className="stat-item">
-              <Text className="stat-num">{monthlyData.totalSets}</Text>
-              <Text className="stat-label">总组数</Text>
-            </View>
-          </View>
-
-          {/* 每周训练柱状图 */}
-          <View className="chart-card">
-            <Text className="card-title">每周训练</Text>
-            <View className="bar-chart">
-              {monthlyData.weeklyStats.map((w, i) => (
-                <View key={i} className="bar-col">
-                  <View className="bar-wrapper">
-                    {w.count > 0 && <Text className="bar-value">{w.count}</Text>}
-                    <View
-                      className="bar"
-                      style={{
-                        height: w.count > 0 ? `${Math.max((w.count / monthMaxCount) * 130, 30)}px` : '30px',
-                        background: w.count > 0 ? '#4A90E2' : '#E8EDF3',
-                      }}
-                    />
-                  </View>
-                  <Text className="bar-label-small">{w.week}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* 肌群分布 */}
-          {monthlyData.bodyPartStats.length > 0 && (
-            <View className="chart-card">
-              <Text className="card-title">肌群分布</Text>
-              <View className="body-part-list">
-                {monthlyData.bodyPartStats.map((bp, i) => (
-                  <View key={i} className="body-part-item">
-                    <View className="bp-left">
-                      <View className="bp-dot" style={{ background: bp.color }} />
-                      <Text className="bp-name">{bp.name}</Text>
-                    </View>
-                    <Text className="bp-count">{bp.count}次</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-        </View>
+      {!signedIn ? (
+        <View className='query-state' onClick={goToLogin}>登录后查看训练统计</View>
+      ) : loading || error || !data ? (
+        <QueryState error={error} retry={retry} />
       ) : (
-        <View className="empty-state">
-          <Text className="empty-text">暂无训练数据</Text>
-        </View>
+        <Report data={data} />
       )}
     </View>
   )

@@ -1,6 +1,7 @@
-import { defineConfig } from '@tarojs/cli'
+import type { UserConfigExport } from '@tarojs/cli'
 
-export default defineConfig({
+// 仅导入配置类型，避免微信构建加载脚手架的模板下载与解压逻辑。
+const config: UserConfigExport = {
   projectName: 'fitness-tracker',
   date: '2026-6-4',
   designWidth: 750,
@@ -21,6 +22,10 @@ export default defineConfig({
   framework: 'react',
   compiler: 'webpack5',
   mini: {
+    webpackChain(chain) {
+      // 旧版进度条插件不支持新版 Webpack 的参数校验，构建结果不依赖它。
+      chain.plugins.delete('webpackbar')
+    },
     postcss: {
       pxtransform: {
         enable: true,
@@ -38,6 +43,10 @@ export default defineConfig({
   h5: {
     publicPath: '/',
     staticDirectory: 'static',
+    webpackChain(chain) {
+      // 旧版进度条插件不支持新版 Webpack 的参数校验，构建结果不依赖它。
+      chain.plugins.delete('webpackbar')
+    },
     postcss: {
       autoprefixer: {
         enable: true,
@@ -52,4 +61,6 @@ export default defineConfig({
       },
     },
   },
-})
+}
+
+export default config

@@ -1,236 +1,133 @@
-import { useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
 import { View, Text } from '@tarojs/components'
 import Taro, { useDidShow } from '@tarojs/taro'
-import { AtIcon } from 'taro-ui'
-import { get } from '../../utils/request'
+import { Chevron } from '../../components/Icon'
+import { QueryState } from '../../components/QueryState'
+import { formatDate, formatMonth, shiftMonth } from '../../utils/dates'
+import { goToLogin } from '../../utils/session'
+import { useTrainingData } from '../../utils/useQuery'
 import './index.scss'
 
-interface WorkoutSession {
+interface CalendarWorkout {
   id: number
   workout_date: string
-  body_part_id: number
-  bodyPart: {
-    id: number
-    name: string
-    color: string
-  }
+  bodyPart: { name: string, color: string }
 }
 
-interface CalendarDay {
-  day: number
-  isCurrentMonth: boolean
-  isToday: boolean
-  workouts: WorkoutSession[]
-}
+const weekDays = ['日', '一', '二', '三', '四', '五', '六']
 
 export default function CalendarPage() {
-  const [currentDate, setCurrentDate] = useState(new Date())
-  const [calendarDays, setCalendarDays] = useState<CalendarDay[]>([])
-  const [workouts, setWorkouts] = useState<WorkoutSession[]>([])
-  const [loading, setLoading] = useState(false)
-  const [selectedDate, setSelectedDate] = useState<string | null>(null)
-
-  // 获取当月训练数据
-  const fetchWorkouts = async () => {
-    try {
-      setLoading(true)
-      const month = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`
-      const res = await get<WorkoutSession[]>(`/workouts?month=${month}`)
-      setWorkouts(res.data || [])
-    } catch (error) {
-      console.error('获取训练数据失败', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // 生成日历数据
-  const generateCalendar = () => {
-    const year = currentDate.getFullYear()
-    const month = currentDate.getMonth()
-    
-    const firstDay = new Date(year, month, 1)
-    const lastDay = new Date(year, month + 1, 0)
-    
-    const days: CalendarDay[] = []
-    
-    // 填充上个月的日期
-    const firstDayOfWeek = firstDay.getDay()
-    for (let i = firstDayOfWeek - 1; i >= 0; i--) {
-      const date = new Date(year, month, -i)
-      days.push({
-        day: date.getDate(),
-        isCurrentMonth: false,
-        isToday: false,
-        workouts: [],
-      })
-    }
-    
-    // 填充当月日期
-    const today = new Date()
-    for (let i = 1; i <= lastDay.getDate(); i++) {
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`
-      const dayWorkouts = workouts.filter(w => w.workout_date.startsWith(dateStr))
-      
-      days.push({
-        day: i,
-        isCurrentMonth: true,
-        isToday: today.getFullYear() === year && today.getMonth() === month && today.getDate() === i,
-        workouts: dayWorkouts,
-      })
-    }
-    
-    // 填充下个月的日期
-    const remainingDays = 42 - days.length
-    for (let i = 1; i <= remainingDays; i++) {
-      days.push({
-        day: i,
-        isCurrentMonth: false,
-        isToday: false,
-        workouts: [],
-      })
-    }
-    
-    setCalendarDays(days)
-  }
-
-  // 切换月份
-  const changeMonth = (delta: number) => {
-    const newDate = new Date(currentDate)
-    newDate.setMonth(newDate.getMonth() + delta)
-    setCurrentDate(newDate)
-    setSelectedDate(null)
-
-    // 重新获取新月份的训练数据
-    const month = `${newDate.getFullYear()}-${String(newDate.getMonth() + 1).padStart(2, '0')}`
-    get<WorkoutSession[]>(`/workouts?month=${month}`).then(res => {
-      setWorkouts(res.data || [])
-    }).catch(error => {
-      console.error('获取训练数据失败', error)
-    })
-  }
-
-  // 点击日期：第一次点击选中，第二次点击跳转
-  const handleDayClick = (day: CalendarDay) => {
-    if (!day.isCurrentMonth) return
-    
-    const year = currentDate.getFullYear()
-    const month = currentDate.getMonth()
-    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`
-    
-    if (selectedDate === dateStr) {
-      // 第二次点击，跳转详情
-      setSelectedDate(null)
-      if (day.workouts.length > 0) {
-        Taro.navigateTo({
-          url: `/pages/detail/index?date=${dateStr}`,
-        })
-      } else {
-        Taro.navigateTo({
-          url: `/pages/workout/index?date=${dateStr}`,
-        })
-      }
-    } else {
-      // 第一次点击，选中日期
-      setSelectedDate(dateStr)
-    }
-  }
-
-  // 新建训练
-  const handleAddWorkout = () => {
-    const today = new Date()
-    const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-    Taro.navigateTo({
-      url: `/pages/workout/index?date=${dateStr}`,
-    })
-  }
+  const [currentDate, setCurrentDate] = useState(() => new Date())
+  const [selectedDate, setSelectedDate] = useState('')
+  const [today, setToday] = useState(() => formatDate(new Date()))
+  const month = formatMonth(currentDate)
+  const { data, loading, error, retry, signedIn } = useTrainingData<CalendarWorkout[]>(
+    '/workouts?month=' + month + '&view=calendar',
+  )
 
   useDidShow(() => {
-    fetchWorkouts()
-    try {
-      const page: any = Taro.getCurrentInstance().page
-      const tabBar = Taro.getTabBar(page)
-      if (tabBar) {
-        tabBar.setSelected(0)
-      }
-    } catch (e) {}
+    setToday(formatDate(new Date()))
+    const page = Taro.getCurrentInstance().page
+    Taro.getTabBar<{ setSelected: (index: number) => void }>(page)?.setSelected?.(0)
   })
 
-  useEffect(() => {
-    generateCalendar()
-  }, [workouts, currentDate])
+  const byDay = useMemo(() => {
+    const days = new Map<string, CalendarWorkout[]>()
+    for (const item of data || []) {
+      const date = item.workout_date.slice(0, 10)
+      if (!days.has(date)) days.set(date, [])
+      days.get(date)!.push(item)
+    }
+    return days
+  }, [data])
 
-  const weekDays = ['日', '一', '二', '三', '四', '五', '六']
+  const grid = useMemo(() => {
+    const year = currentDate.getFullYear()
+    const m = currentDate.getMonth()
+    const start = new Date(year, m, 1).getDay()
+    const count = new Date(year, m + 1, 0).getDate()
+    return Array.from({ length: Math.ceil((start + count) / 7) * 7 }, (_, index) => {
+      const date = new Date(year, m, index - start + 1)
+      return { date: formatDate(date), day: date.getDate(), inMonth: date.getMonth() === m }
+    })
+  }, [currentDate])
+
+  const changeMonth = (delta: number) => {
+    setCurrentDate(previous => shiftMonth(previous, delta))
+    setSelectedDate('')
+  }
+
+  const goToToday = () => {
+    const now = new Date()
+    setCurrentDate(now)
+    setSelectedDate(formatDate(now))
+  }
+
+  const chosen = selectedDate || (today.startsWith(month) ? today : month + '-01')
+  const selected = byDay.get(chosen) || []
+  const openDay = (date: string, create = false) => {
+    if (!signedIn) return goToLogin()
+    if (loading || error) return
+    const next = !create && byDay.has(date) ? 'detail' : 'workout'
+    Taro.navigateTo({ url: '/pages/' + next + '/index?date=' + date })
+  }
 
   return (
-    <View className="calendar-page">
-      {/* 头部 */}
-      <View className="header">
-        <View className="month-nav">
-          <View className="nav-btn" onClick={() => changeMonth(-1)}>
-            <AtIcon value='chevron-left' size='24' color='#333' />
-          </View>
-          <Text className="month-title">
-            {currentDate.getFullYear()}年{currentDate.getMonth() + 1}月
-          </Text>
-          <View className="nav-btn" onClick={() => changeMonth(1)}>
-            <AtIcon value='chevron-right' size='24' color='#333' />
-          </View>
+    <View className='calendar-page'>
+      <View className='calendar-card'>
+        <View className='month-nav'>
+          <View className='nav-btn' onClick={() => changeMonth(-1)}><Chevron direction='left' color='#273b55' /></View>
+          <Text className='month-title'>{currentDate.getFullYear()}年{currentDate.getMonth() + 1}月</Text>
+          <View className='nav-btn' onClick={() => changeMonth(1)}><Chevron color='#273b55' /></View>
+          <Text className='today-btn' onClick={goToToday}>今天</Text>
         </View>
-      </View>
-
-      {/* 星期标题 */}
-      <View className="week-header">
-        {weekDays.map((day) => (
-          <View key={day} className="week-item">
-            <Text>{day}</Text>
-          </View>
-        ))}
-      </View>
-
-      {/* 日历网格 */}
-      <View className="calendar-grid">
-        {calendarDays.map((day, index) => {
-          const year = currentDate.getFullYear()
-          const month = currentDate.getMonth()
-          const dateStr = day.isCurrentMonth
-            ? `${year}-${String(month + 1).padStart(2, '0')}-${String(day.day).padStart(2, '0')}`
-            : ''
-          const isSelected = day.isCurrentMonth && selectedDate === dateStr
-          return (
-          <View
-            key={index}
-            className={`calendar-day ${day.isCurrentMonth ? 'current-month' : 'other-month'} ${day.isToday ? 'today' : ''} ${isSelected ? 'selected' : ''}`}
-            onClick={() => handleDayClick(day)}
-          >
-            <Text className="day-number">{day.day}</Text>
-            {day.isCurrentMonth && day.workouts.length > 0 && (
-              <View className="workout-tags">
-                {day.workouts.slice(0, 1).map((workout) => (
-                  <View
-                    key={workout.id}
-                    className="workout-tag"
-                    style={{ backgroundColor: workout.bodyPart.color + '30' }}
-                  >
-                    <Text style={{ color: workout.bodyPart.color }}>
-                      {workout.bodyPart.name}
-                    </Text>
+        <View className='week-header'>
+          {weekDays.map(day => <Text key={day}>{day}</Text>)}
+        </View>
+        <View className='calendar-grid'>
+          {grid.map(({ date, day, inMonth }) => {
+            const items = inMonth ? byDay.get(date) : undefined
+            const active = date === chosen && inMonth
+            return (
+              <View key={date}
+                className={'calendar-day' + (!inMonth ? ' outside' : '') + (active ? ' selected' : '') + (date === today ? ' today' : '')}
+                onClick={() => {
+                  if (!inMonth) return
+                  if (active) openDay(date)
+                  else setSelectedDate(date)
+                }}
+              >
+                <Text className='day-number'>{day}</Text>
+                {items && (
+                  <View className='day-tag'>
+                    <View className='tag-dot' style={{ backgroundColor: items[0].bodyPart.color }} />
+                    <Text>{items[0].bodyPart.name}{items.length > 1 ? '+' + (items.length - 1) : ''}</Text>
                   </View>
-                ))}
-                {day.workouts.length > 1 && (
-                  <Text className="more-tag">+{day.workouts.length - 1}</Text>
                 )}
               </View>
-            )}
+            )
+          })}
+        </View>
+        {signedIn && data && (
+          <View className='month-summary'>
+            <Text>本月训练 <Text className='emphasis'>{byDay.size}</Text> 天，共 <Text className='emphasis'>{data.length}</Text> 次</Text>
+            <View className='stats-link' onClick={() => Taro.navigateTo({ url: '/pages/stats/index?month=' + month })}>查看统计</View>
           </View>
-          )
-        })}
+        )}
       </View>
 
-      {/* 新增按钮 */}
-      <View className="add-btn" onClick={handleAddWorkout}>
-        <AtIcon value='add' size='30' color='#fff' />
-      </View>
+      {loading || error ? <QueryState error={error} retry={retry} /> : (
+        <View className='day-card'>
+          <View className='day-overview' onClick={() => openDay(chosen)}>
+            <Text className='chosen-date'>{Number(chosen.slice(5, 7))}月{Number(chosen.slice(-2))}日{chosen === today ? ' · 今天' : ''}</Text>
+            <Text className='day-summary'>{!signedIn ? '登录后可查看和记录训练' : selected.length ? selected.map(item => item.bodyPart.name).join('、') : '这一天还没有训练记录'}</Text>
+          </View>
+          {signedIn && selected.length > 0 && <Text className='detail-link' onClick={() => openDay(chosen)}>详情</Text>}
+          <View className='record-btn' onClick={() => openDay(chosen, true)}>
+            <Text>{signedIn ? '＋ 记训练' : '去登录'}</Text>
+          </View>
+        </View>
+      )}
     </View>
   )
 }
