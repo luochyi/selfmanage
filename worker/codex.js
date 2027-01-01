@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,13 +30,45 @@ const rules = [
 
 function fail(stage) { throw new Error('Codex 解析未完成（' + stage + '）') }
 
+const run = promisify(execFile)
+async function macProxy() {
+  if (process.platform !== 'darwin') return ''
+  const { stdout } = await run('/usr/sbin/scutil', ['--proxy'], {
+    encoding: 'utf8', timeout: 1500, maxBuffer: 65536, env: { LANG: 'C' },
+  })
+  return stdout
+}
+
+// 只沿用系统当前启用的本机 HTTPS 代理。每次领到任务再读取，切换网络后无需重启。
+function proxyEnvironment(settings) {
+  const fields = new Map([...settings.matchAll(/^  (HTTPSEnable|HTTPSProxy|HTTPSPort) : (\S+)$/gm)]
+    .map(([, name, value]) => [name, value]))
+  const host = fields.get('HTTPSProxy')
+  const port = fields.get('HTTPSPort')
+  if (fields.get('HTTPSEnable') !== '1' || !['127.0.0.1', 'localhost', '::1'].includes(host) ||
+    !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return {}
+  const exceptions = settings.match(/^  ExceptionsList : <array> \{\n([\s\S]*?)^  \}/m)?.[1] || ''
+  const bypass = new Set(['localhost', '127.0.0.1', '::1'])
+  for (const [, value] of exceptions.matchAll(/^    \d+ : ([a-z0-9.*:/_-]+)$/gim)) {
+    if (value === '*') return {}
+    bypass.add(value.replace(/^\*\./, '.'))
+  }
+  return {
+    HTTPS_PROXY: 'http://' + (host === '::1' ? '[::1]' : host) + ':' + port,
+    NO_PROXY: [...bypass].join(','),
+  }
+}
+
 // 每次使用独立的临时会话。不继承本机系统工具、项目指令、历史或 MCP。
-export async function parse(input, { command = 'codex', args, signal } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'selfmanage-ai-'))
+export async function parse(input, { command = 'codex', args, signal, readProxy = macProxy } = {}) {
+  signal?.throwIfAborted()
+  const network = proxyEnvironment(await readProxy().catch(() => ''))
+  signal?.throwIfAborted()
   const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'TMPDIR', 'LANG', 'LC_ALL', 'CODEX_HOME']
     .filter(k => process.env[k]).map(k => [k, process.env[k]]))
+  const dir = await mkdtemp(join(tmpdir(), 'selfmanage-ai-'))
   const child = spawn(command, args ?? ['app-server', '--stdio', '--log-dir', dir], {
-    env: { ...env, RUST_LOG: 'error' }, cwd: dir, stdio: ['pipe', 'pipe', 'ignore'],
+    env: { ...env, ...network, RUST_LOG: 'error' }, cwd: dir, stdio: ['pipe', 'pipe', 'ignore'],
   })
   const exit = once(child, 'close').catch(() => {})
   const stop = () => { if (child.exitCode === null) child.kill('SIGKILL') }

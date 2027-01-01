@@ -71,6 +71,46 @@ test('拒绝丧失隔离、请求工具、模型变更和非结构化输出', as
   assert.deepEqual(await run('valid'), { items: [exercise], unresolved: [] })
 })
 
+test('每次解析重新读取 Mac 已启用的本机 HTTPS 代理，关闭代理后不沿用旧设置', async t => {
+  const { parse } = await import('../codex.js')
+  const settings = [
+    '<dictionary> {', '  ExceptionsList : <array> {', '    0 : *.example.org', '  }',
+    '  HTTPSEnable : 1', '  HTTPSPort : 9321', '  HTTPSProxy : 127.0.0.1', '}',
+  ].join('\n')
+  let current = settings
+  const previous = Object.fromEntries(['ALL_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'SELFMANAGE_TEST_SECRET']
+    .map(name => [name, process.env[name]]))
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+  process.env.ALL_PROXY = 'http://unrelated.invalid'
+  process.env.HTTPS_PROXY = 'http://unrelated.invalid'
+  process.env.NO_PROXY = '*'
+  process.env.SELFMANAGE_TEST_SECRET = randomBytes(20).toString('hex')
+  const run = mode => parse({ day: job.day, messages: job.messages, catalog: job.catalog }, {
+    command: process.execPath, args: [fileURLToPath(new URL('./fixture.mjs', import.meta.url)), mode],
+    readProxy: async () => {
+      if (current === null) throw new Error('系统设置读取失败')
+      return current
+    },
+  })
+  assert.deepEqual((await run('proxy')).items, [exercise])
+  current = settings.replace('127.0.0.1', '::1').replace('9321', '9322')
+  assert.deepEqual((await run('ipv6')).items, [exercise])
+  current = settings.replace('HTTPSEnable : 1', 'HTTPSEnable : 0')
+  assert.deepEqual((await run('direct')).items, [exercise])
+  for (const value of ['outside.example', '127.0.0.1@outside.example', 'user:password@127.0.0.1']) {
+    current = settings.replace('127.0.0.1', value)
+    assert.deepEqual((await run('direct')).items, [exercise])
+  }
+  for (current of [settings.replace('9321', '79999'), settings.replace('*.example.org', '*'), '', null]) {
+    assert.deepEqual((await run('direct')).items, [exercise])
+  }
+})
+
 test('本机套接字阻止重复启动，退出时清理，不需要开放网络端口', async t => {
   const mod = await import('../control.js').catch(e => { if (e.code !== 'ERR_MODULE_NOT_FOUND') throw e })
   assert.ok(mod?.control, '缺少仅限本机的状态与停止控制')
